@@ -19,8 +19,9 @@ let package = Package(
             path: "Sources/Payriff",
             resources: [
                 .copy("Resources/PrivacyInfo.xcprivacy"),
-                // The badges and the light and dark logos of PayriffPaymentView (CONTRACT §16.14),
-                // as bundle images in 1x, 2x and 3x. The lock is drawn in code.
+                // The badge marks and the light and dark logos of PayriffPaymentView (CONTRACT §16.14,
+                // §18.4), as bundle images in 1x, 2x and 3x. The badge frames and the lock are drawn
+                // in code.
                 .process("Resources/PaymentView"),
             ]
         ),

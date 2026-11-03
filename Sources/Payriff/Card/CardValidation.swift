@@ -1,11 +1,15 @@
 import Foundation
 
-/// A card brand the native card form accepts (CONTRACT §16.4).
+/// A card brand the native card form accepts (CONTRACT §16.4, §19.2).
 public enum PayriffCardBrand: String, Sendable, Hashable, Codable, CaseIterable {
     /// Visa: prefix 4, 16 digits.
     case visa
     /// Mastercard: prefixes 51–55 and 2221–2720, 16 digits.
     case mastercard
+    /// mada, the Saudi domestic debit network: one of its BINs, 16 digits. It is known only once
+    /// the whole BIN (6 or 8 digits) is typed, so a co-badged card shows Visa or Mastercard until
+    /// then.
+    case mada
 }
 
 /// A field of ``PayriffCardForm``.
@@ -84,8 +88,9 @@ struct CardExpiryValidation: Equatable, Sendable {
     let value: CardExpiry?
 }
 
-/// Card field validation, ported 1:1 from the web SDK (`fields/validation.js`, Payriff.js 1.2.4;
-/// CONTRACT §16.4). Pure functions, so `card_validation.json` tests them directly.
+/// Card field validation, ported 1:1 from the web SDK (`fields/validation.js`, Payriff.js 1.2.4,
+/// with mada from 1.3.1; CONTRACT §16.4, §19.2). Pure functions, so `card_validation.json` tests
+/// them directly.
 enum CardValidation {
     struct BrandRule: Sendable {
         let brand: PayriffCardBrand
@@ -94,11 +99,34 @@ enum CardValidation {
     }
 
     /// Prefix ranges are compared as equal-length digit strings, so a partial number can be
-    /// classified ("22" may still become Mastercard 2-series).
+    /// classified ("22" may still become Mastercard 2-series). mada comes first (CONTRACT §19.2):
+    /// a whole mada BIN wins over Visa and Mastercard, and the beginning of one keeps a mada-only
+    /// number ("5043") incomplete instead of unsupported.
     static let brands: [BrandRule] = [
+        BrandRule(brand: .mada, ranges: madaBins.map { ($0, $0) }, lengths: [16]),
         // CONTRACT §16.4: at most 16 digits for every brand (the web SDK also allows 19 for Visa).
         BrandRule(brand: .visa, ranges: [("4", "4")], lengths: [16]),
         BrandRule(brand: .mastercard, ranges: [("51", "55"), ("2221", "2720")], lengths: [16]),
+    ]
+
+    /// The BINs of mada, each an exact prefix of 6 or 8 digits: Payriff.js 1.3.1 `MADA_BINS`
+    /// (`card_validation.json` → `madaBins`).
+    static let madaBins: [String] = [
+        "22337902", "22337986", "22402030", "40177800", "403024", "40545400", "406136", "406996",
+        "40719700", "40739500", "407520", "409201", "410621", "410685", "410834", "412565",
+        "417633", "419593", "420132", "421141", "42222200", "422817", "422818", "422819",
+        "428331", "428671", "428672", "428673", "431361", "432328", "434107", "439954",
+        "440533", "440647", "440795", "442463", "445564", "446393", "446404", "446672",
+        "45488707", "45488713", "455036", "455708", "457865", "457997", "458456", "462220",
+        "468540", "468541", "468542", "468543", "474491", "483010", "483011", "483012",
+        "484783", "486094", "486095", "486096", "489317", "489318", "489319", "49098000",
+        "49098001", "492464", "504300", "513213", "515079", "516138", "520058", "521076",
+        "524130", "524514", "524940", "529415", "529741", "530060", "530906", "531095",
+        "531196", "532013", "535825", "535989", "536023", "537767", "539931", "543085",
+        "543357", "549760", "554180", "555610", "558563", "588845", "588848", "588850",
+        "588982", "588983", "589005", "589206", "604906", "605141", "636120", "968201",
+        "968202", "968203", "968204", "968205", "968206", "968207", "968208", "968209",
+        "968211",
     ]
 
     /// The most digits a card number may have (CONTRACT §16.4): typing stops here.

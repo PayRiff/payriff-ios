@@ -432,14 +432,14 @@ struct CardFlowTests {
         #expect(try await harness.finish() == .success(Self.paid()))
     }
 
-    // MARK: 3DS method and the /three-ds loop
+    // MARK: 3-D Secure Method (CONTRACT §19.1)
 
-    @Test("3DS method: two hidden POSTs, then /three-ds every 1 s; wait, empty method and network errors continue")
+    @Test("3DS Method: the issuer and the server POSTs back to back, their first pages, then one /three-ds; the web views go before the sheet")
     func methodThenChallenge() async throws {
         let harness = CardFlowHarness([
             .order: [Bodies.order()],
             .pay: [Bodies.method],
-            .threeDS: [Bodies.wait, Bodies.emptyThreeDS, .network, Bodies.challenge],
+            .threeDS: [Bodies.challenge],
             .status: [Bodies.status("APPROVED")],
         ])
         harness.start()
@@ -455,53 +455,199 @@ struct CardFlowTests {
         #expect(frames[1].url == Bodies.methodServerURL)
         #expect(frames[1].httpMethod == "POST")
         #expect(frames[1].httpBody?.isEmpty == true)
-        #expect(harness.ui.events[1] == .stopMethod, "the hidden web views are destroyed when polling ends")
+        #expect(harness.ui.events[1] == .stopMethod, "the hidden web views go when the next step takes over")
         #expect(harness.ui.events[2] == .present)
-        #expect(harness.api.requests(.threeDS).count == 4)
-        #expect(harness.flow.threeDSPolls == 4)
-        #expect(harness.clock.sleeps == [1, 1, 1, 1])
+        #expect(harness.api.routes == [.order, .pay, .threeDS], "one /three-ds once the pages loaded")
+        #expect(harness.flow.threeDSRequests == 1)
+        #expect(harness.clock.sleeps.isEmpty, "no 1 s loop")
+        let threeDS = try #require(harness.api.requests(.threeDS).first)
+        #expect(threeDS.timeoutInterval == 60)
         _ = harness.flow.decideNavigation(to: Bodies.callback, isMainFrame: true, inPopup: false)
         _ = harness.flow.decideNavigation(to: Bodies.merchantReturn, isMainFrame: true, inPopup: false)
         #expect(try await harness.finish() == .success(Self.paid()))
     }
 
-    @Test("WAIT polls /three-ds at most 30 times in total, then status polling")
-    func threeDSLoopLimit() async throws {
-        let harness = CardFlowHarness([
+    @Test("3DS Method: /three-ds waits for the first pages of the hidden web views, at most 10 s")
+    func methodWaitsForFirstPages() async throws {
+        // The pages load: /three-ds only afterwards.
+        let loading = CardFlowHarness([
+            .order: [Bodies.order()],
+            .pay: [Bodies.method],
+            .threeDS: [Bodies.checkStatus],
+            .status: [Bodies.status("APPROVED")],
+        ], clock: FakeClock(autoAdvance: false))
+        loading.ui.methodFramesLoadAtOnce = false
+        loading.start()
+        try await waitUntil(timeout: 10, "the hidden web views") { loading.ui.events.first.map { if case .startMethod = $0 { true } else { false } } ?? false }
+        try await waitUntil(timeout: 10, "the 10 s limit") { loading.clock.pendingSleepers == 1 }
+        #expect(loading.api.requests(.threeDS).isEmpty, "not before the pages loaded")
+        loading.ui.finishMethodLoads()
+        #expect(try await loading.finish() == .success(Self.paid()))
+        #expect(loading.api.requests(.threeDS).count == 1)
+        #expect(loading.clock.sleeps == [CardPaymentFlow.methodLoadTimeout])
+
+        // The pages never finish: /three-ds after 10 s.
+        let stuck = CardFlowHarness([
+            .order: [Bodies.order()],
+            .pay: [Bodies.method],
+            .threeDS: [Bodies.checkStatus],
+            .status: [Bodies.status("APPROVED")],
+        ])
+        stuck.ui.methodFramesLoadAtOnce = false
+        #expect(try await stuck.run() == .success(Self.paid()))
+        #expect(stuck.clock.sleeps == [10])
+        #expect(stuck.api.requests(.threeDS).count == 1)
+        #expect(stuck.ui.events.last == .stopMethod)
+    }
+
+    @Test("3DS Method: without the issuer's data only the server POST runs; with nothing to post, straight to /three-ds")
+    func methodIssuerNeedsData() async throws {
+        let serverOnly = CardFlowHarness([
+            .order: [Bodies.order()],
+            .pay: [Bodies.envelope(#"{"orderId":"o1","nextAction":"THREE_DS","clientRequest":[{"key":"threeDSMethodUrl","value":"https://acs.bank.example/method"},{"key":"threeDSMethodData","value":""},{"key":"threeDSMethodUrlServer","value":"https://api.payriff.com/api/v3/gateway/atb/method"}]}"#)],
+            .threeDS: [Bodies.checkStatus],
+            .status: [Bodies.status("APPROVED")],
+        ])
+        #expect(try await serverOnly.run() == .success(Self.paid()))
+        guard case .startMethod(let frames)? = serverOnly.ui.events.first else {
+            Issue.record("expected the server's hidden web view: \(serverOnly.ui.events)")
+            return
+        }
+        #expect(frames.map(\.url) == [Bodies.methodServerURL])
+
+        let empty = CardFlowHarness([
+            .order: [Bodies.order()],
+            .pay: [Bodies.emptyThreeDS],
+            .threeDS: [Bodies.checkStatus],
+            .status: [Bodies.status("APPROVED")],
+        ])
+        #expect(try await empty.run() == .success(Self.paid()))
+        #expect(empty.ui.events.isEmpty, "no hidden web view")
+        #expect(empty.api.routes == [.order, .pay, .threeDS, .status])
+    }
+
+    @Test("/three-ds gets one retry after 1 s on a network error or HTTP 5xx; any other error, or one after the retry, goes to status polling")
+    func threeDSRetry() async throws {
+        let network = CardFlowHarness([
+            .order: [Bodies.order()],
+            .pay: [Bodies.emptyThreeDS],
+            .threeDS: [.network, Bodies.checkStatus],
+            .status: [Bodies.status("APPROVED")],
+        ])
+        #expect(try await network.run() == .success(Self.paid()))
+        #expect(network.api.requests(.threeDS).count == 2)
+        #expect(network.clock.sleeps == [CardPaymentFlow.threeDSRetryDelay], "the retry waits 1 s")
+
+        let serverError = CardFlowHarness([
+            .order: [Bodies.order()],
+            .pay: [Bodies.emptyThreeDS],
+            .threeDS: [Bodies.error(503, code: "50000"), Bodies.error(502, code: "50000")],
+            .status: [Bodies.status("APPROVED")],
+        ])
+        #expect(try await serverError.run() == .success(Self.paid()), "status polling after the retry")
+        #expect(serverError.api.requests(.threeDS).count == 2)
+        #expect(serverError.clock.sleeps == [1])
+        #expect(serverError.ui.events.isEmpty)
+
+        let notFound = CardFlowHarness([
+            .order: [Bodies.order()],
+            .pay: [Bodies.emptyThreeDS],
+            .threeDS: [Bodies.error(404, code: "01000", message: "Order not found")],
+            .status: [Bodies.status("DECLINED")],
+        ])
+        #expect(try await notFound.run() == .declined(Self.paid(.declined)), "no retry; status polling decides")
+        #expect(notFound.api.requests(.threeDS).count == 1)
+        #expect(notFound.clock.sleeps.isEmpty)
+
+        #expect(CardPaymentFlow.isRetryableThreeDSError(.network("offline")))
+        #expect(!CardPaymentFlow.isRetryableThreeDSError(PayriffError(code: .networkError, message: CertificatePinning.failureMessage)), "a refused certificate: nothing was sent")
+        #expect(CardPaymentFlow.isRetryableThreeDSError(ClientAPIClient.mapError(httpStatus: 500, body: Data())))
+        #expect(!CardPaymentFlow.isRetryableThreeDSError(ClientAPIClient.mapError(httpStatus: 400, body: Data())))
+    }
+
+    @Test("wait: /three-ds every 2 s for at most 30 s from the first answer, then status polling; also a wait from /pay")
+    func threeDSWait() async throws {
+        let method = CardFlowHarness([
+            .order: [Bodies.order()],
+            .pay: [Bodies.method],
+            .threeDS: [Bodies.wait],
+            .status: [Bodies.status("APPROVED")],
+        ])
+        #expect(try await method.run() == .success(Self.paid()))
+        #expect(method.api.requests(.threeDS).count == 16, "the first answer, then every 2 s up to 30 s")
+        #expect(method.clock.sleeps == Array(repeating: 2, count: 15))
+        #expect(method.ui.events.filter { if case .startMethod = $0 { return true } else { return false } }.count == 1)
+        #expect(method.ui.events.last == .stopMethod)
+
+        let pay = CardFlowHarness([
+            .order: [Bodies.order()],
+            .pay: [Bodies.wait],
+            .threeDS: [Bodies.wait, Bodies.wait, Bodies.challenge],
+            .status: [Bodies.status("APPROVED")],
+        ])
+        pay.start()
+        try await pay.waitForSheet()
+        #expect(pay.api.requests(.threeDS).count == 3, "every 2 s from the /pay answer")
+        #expect(pay.clock.sleeps == [2, 2, 2])
+        #expect(pay.ui.events.first == .present, "no hidden web views for a wait")
+        #expect(pay.ui.loadedRequests.first?.url == Bodies.acsURL)
+        _ = pay.flow.decideNavigation(to: Bodies.callback, isMainFrame: true, inPopup: false)
+        _ = pay.flow.decideNavigation(to: Bodies.merchantReturn, isMainFrame: true, inPopup: false)
+        #expect(try await pay.finish() == .success(Self.paid()))
+
+        let timedOut = CardFlowHarness([
             .order: [Bodies.order()],
             .pay: [Bodies.wait],
             .threeDS: [Bodies.wait],
             .status: [Bodies.status("APPROVED")],
         ])
-        #expect(try await harness.run() == .success(Self.paid()))
-        #expect(harness.api.requests(.threeDS).count == 30)
-        #expect(harness.ui.events.isEmpty)
-
-        // A method step inside the loop restarts the hidden web views but shares the same budget.
-        let method = CardFlowHarness([
-            .order: [Bodies.order()],
-            .pay: [Bodies.method],
-            .threeDS: [Bodies.wait, Bodies.method, Bodies.wait],
-            .status: [Bodies.status("APPROVED")],
-        ])
-        #expect(try await method.run() == .success(Self.paid()))
-        #expect(method.api.requests(.threeDS).count == 30)
-        #expect(method.ui.events.filter { if case .startMethod = $0 { return true } else { return false } }.count == 2)
-        #expect(method.ui.events.last == .stopMethod)
+        #expect(try await timedOut.run() == .success(Self.paid()))
+        #expect(timedOut.api.requests(.threeDS).count == 15)
+        #expect(timedOut.ui.events.isEmpty)
     }
 
-    @Test("A /three-ds error other than NETWORK_ERROR: one status check, else the error")
-    func threeDSError() async throws {
+    @Test("card_next_action.json afterMethod: challenge and redirect run in the sheet; anything else goes to status polling", arguments: CardVectors.afterMethodCases)
+    func afterMethod(_ vector: CardNextActionVectors.AfterMethodCase) async throws {
+        let replies: [RoutedClientAPI.Reply]
+        switch vector.result {
+        case "challenge": replies = [Bodies.challenge]
+        case "redirect": replies = [Bodies.redirect]
+        case "challengeWithoutAccessUrl":
+            replies = [Bodies.envelope(#"{"orderId":"o1","nextAction":"THREE_DS","channel":"KAPITAL","clientRequest":[{"key":"creq","value":"\#(Bodies.creq)"}]}"#)]
+        case "method": replies = [Bodies.method]
+        case "checkStatus": replies = [Bodies.checkStatus]
+        case "waitAfterLimit": replies = [Bodies.wait]
+        case "invalid": replies = [Bodies.invalid]
+        case "errorAfterRetry": replies = [.network, .network]
+        default:
+            Issue.record("unknown result \(vector.result)")
+            return
+        }
         let harness = CardFlowHarness([
             .order: [Bodies.order()],
-            .pay: [Bodies.wait],
-            .threeDS: [Bodies.error(404, code: "01000", message: "Order not found")],
-            .status: [Bodies.status("PENDING")],
+            .pay: [Bodies.method],
+            .threeDS: replies,
+            .status: [Bodies.status("APPROVED")],
         ])
-        let error = try #require(try await harness.run().error)
-        #expect(error.code == .sessionExpired)
-        #expect(error.isFatal)
-        #expect(harness.api.requests(.status).count == 1)
+        switch vector.then {
+        case "challenge", "redirect":
+            harness.start()
+            try await harness.waitForSheet()
+            let request = try #require(harness.ui.loadedRequests.first)
+            #expect(request.httpMethod == (vector.then == "challenge" ? "POST" : "GET"))
+            #expect(request.url == (vector.then == "challenge" ? Bodies.acsURL : Bodies.redirectURL))
+            _ = harness.flow.decideNavigation(to: Bodies.callback, isMainFrame: true, inPopup: false)
+            _ = harness.flow.decideNavigation(to: Bodies.merchantReturn, isMainFrame: true, inPopup: false)
+            #expect(try await harness.finish() == .success(Self.paid()))
+        case "statusPolling":
+            #expect(try await harness.run() == .success(Self.paid()))
+            #expect(!harness.ui.isSheetPresented)
+            #expect(harness.api.requests(.status).count == 1)
+            #expect(harness.ui.events.filter { if case .startMethod = $0 { return true } else { return false } }.count == 1, "the method step runs once")
+            #expect(harness.ui.events.last == .stopMethod)
+        default:
+            Issue.record("unknown step \(vector.then)")
+        }
     }
 
     @Test("Form encoding: unreserved characters kept, space as +, everything else percent-encoded")

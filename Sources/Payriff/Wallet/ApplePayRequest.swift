@@ -6,7 +6,8 @@ import PassKit
 /// The request of the Apple Pay sheet for one order (CONTRACT §17.4, §17.6, `wallet.json` →
 /// `applePayRequests`): the merchant identifier from the configuration, the region's country, the
 /// order's currency, and one total line with the merchant name and the order's amount. Visa and
-/// Mastercard with 3-D Secure; no shipping and no contact fields.
+/// Mastercard with 3-D Secure, and mada first in region `sa` (CONTRACT §19.4); no shipping and no
+/// contact fields.
 struct ApplePayRequest: Equatable, Sendable {
     /// The merchant identifier of ``PayriffApplePayConfig``, trimmed.
     let merchantIdentifier: String
@@ -19,8 +20,15 @@ struct ApplePayRequest: Equatable, Sendable {
     /// The amount of the total line: the order's amount with two decimals and `.` (`10.50`).
     let amount: String
 
-    /// The payment networks, in `wallet.json`'s names: Visa and Mastercard, as for cards.
-    static let networkNames = ["visa", "masterCard"]
+    /// The payment networks of the request's region, in `wallet.json`'s names
+    /// (``PayriffRegion/applePayNetworkNames``).
+    var networkNames: [String] { region.applePayNetworkNames }
+
+    /// The region of ``countryCode``.
+    var region: PayriffRegion {
+        PayriffRegion.allCases.first { $0.countryCode == countryCode } ?? .az
+    }
+
     /// The merchant capabilities, in `wallet.json`'s names.
     static let capabilityNames = ["threeDSecure"]
 
@@ -37,6 +45,16 @@ extension PayriffRegion {
         switch self {
         case .az: return "AZ"
         case .sa: return "SA"
+        }
+    }
+
+    /// The region's Apple Pay networks, in `wallet.json`'s names (CONTRACT §17.4, §19.4,
+    /// `wallet.json` → `applePayNetworks`): Visa and Mastercard, as for cards, and mada first in
+    /// region `sa`, whose country code `SA` mada needs.
+    var applePayNetworkNames: [String] {
+        switch self {
+        case .az: return ["visa", "masterCard"]
+        case .sa: return ["mada", "visa", "masterCard"]
         }
     }
 }
@@ -67,7 +85,8 @@ enum AppDisplayName {
 /// 2. the device is not compromised (CONTRACT §16.16);
 /// 3. the order is `CREATED` or `PENDING` and lists `APPLE_PAY` (exactly; `CARD` is not needed),
 ///    and has an amount and a currency for the sheet;
-/// 4. the device can pay with Visa or Mastercard through Apple Pay, with 3-D Secure.
+/// 4. the device can pay with the region's networks through Apple Pay (Visa or Mastercard, and mada
+///    in region `sa`), with 3-D Secure.
 enum ApplePayOffer: Equatable, Sendable {
     /// Apple Pay is offered with this request.
     case offered(ApplePayRequest)
@@ -117,7 +136,9 @@ enum ApplePayOffer: Equatable, Sendable {
         guard let amount = order.amount, let currency = ResponseParser.nonBlank(order.currency) else {
             return .notOffered("the order has no amount or currency")
         }
-        guard canMakePayments() else { return .notOffered("this device cannot pay with Apple Pay (Visa or Mastercard, 3-D Secure)") }
+        guard canMakePayments() else {
+            return .notOffered("this device cannot pay with Apple Pay (\(region == .sa ? "mada, Visa or Mastercard" : "Visa or Mastercard"), 3-D Secure)")
+        }
         return .offered(ApplePayRequest(
             merchantIdentifier: merchantIdentifier,
             countryCode: region.countryCode,
@@ -129,9 +150,20 @@ enum ApplePayOffer: Equatable, Sendable {
 }
 
 #if canImport(PassKit)
+extension PayriffRegion {
+    /// The region's Apple Pay networks (CONTRACT §17.4, §19.4): `[.visa, .masterCard]`, and
+    /// `[.mada, .visa, .masterCard]` in region `sa`.
+    var applePayNetworks: [PKPaymentNetwork] {
+        switch self {
+        case .az: return [.visa, .masterCard]
+        case .sa: return [.mada, .visa, .masterCard]
+        }
+    }
+}
+
 extension ApplePayRequest {
-    /// The payment networks: Visa and Mastercard (CONTRACT §17.4).
-    static var supportedNetworks: [PKPaymentNetwork] { [.visa, .masterCard] }
+    /// The payment networks of the request's region (``PayriffRegion/applePayNetworks``).
+    var supportedNetworks: [PKPaymentNetwork] { region.applePayNetworks }
     /// The merchant capabilities: 3-D Secure.
     static var merchantCapabilities: PKMerchantCapability { [.threeDSecure] }
 
@@ -142,7 +174,7 @@ extension ApplePayRequest {
         request.merchantIdentifier = merchantIdentifier
         request.countryCode = countryCode
         request.currencyCode = currencyCode
-        request.supportedNetworks = Self.supportedNetworks
+        request.supportedNetworks = supportedNetworks
         request.merchantCapabilities = Self.merchantCapabilities
         request.paymentSummaryItems = [
             PKPaymentSummaryItem(label: label, amount: NSDecimalNumber(string: amount, locale: NSLocale(localeIdentifier: "en_US_POSIX")), type: .final),

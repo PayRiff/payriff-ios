@@ -108,11 +108,10 @@ struct ApplePayFlowTests {
             .status: [Bodies.status("APPROVED")],
         ])
         try await harness.authorize()
-        for poll in 1...2 {
-            try await waitUntil(timeout: 20, "poll \(poll)") { harness.clock.pendingSleepers == 2 }
-            #expect(harness.sheet.isShown, "the Apple Pay sheet stays up during the 3DS method")
-            harness.clock.advance(by: CardPaymentFlow.threeDSPollInterval)
-        }
+        // CONTRACT §19.1: one /three-ds once the method's pages loaded; its `wait` asks again in 2 s.
+        try await waitUntil(timeout: 20, "the wait") { harness.clock.pendingSleepers == 2 }
+        #expect(harness.sheet.isShown, "the Apple Pay sheet stays up during the 3DS method")
+        harness.clock.advance(by: CardPaymentFlow.threeDSWaitInterval)
         try await harness.waitFor3DSSheet()
         #expect(harness.payment.isSheetGone)
         guard case .startMethod(let frames)? = harness.ui.events.first else {

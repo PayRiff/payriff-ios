@@ -91,6 +91,11 @@ public struct PayriffCardFormStyle: Sendable, Equatable {
     /// ``errorTextStyle`` has a colour. Defaults to `#EC4D3D` (`#EC5545` in dark mode).
     public var errorColor: UIColor
 
+    /// The border of the brand mark's white badge in the number field (CONTRACT §18.4). Defaults to
+    /// `nil`: `#D1D1D6`, or, in ``PayriffPaymentView``, the view's
+    /// ``PayriffPaymentViewStyle/badgeBorderColor`` when it has one.
+    public var brandMarkBorderColor: UIColor?
+
     // MARK: Sizes and spacing, in points
 
     /// The width of the outlines. Defaults to 1. The lines inside the card box are 1 point.
@@ -98,6 +103,12 @@ public struct PayriffCardFormStyle: Sendable, Equatable {
 
     /// The corner radius of the boxes; the card box rounds its outer corners only. Defaults to 12.
     public var cornerRadius: CGFloat
+
+    /// The corner smoothing of the boxes and of the brand mark's badge, from 0 to 1, as Figma's
+    /// corner smoothing (CONTRACT §18.2). 0 keeps the default corners; above 0 the SDK draws the
+    /// smoothed shape itself. Values outside 0…1 are clamped. Defaults to `nil`: in
+    /// ``PayriffPaymentView`` the view's ``PayriffPaymentViewStyle/cornerSmoothing``, otherwise 0.
+    public var cornerSmoothing: CGFloat?
 
     /// The height of the cardholder-name field, its outline included. Defaults to 46. It grows
     /// with large Dynamic Type sizes.
@@ -138,8 +149,10 @@ public struct PayriffCardFormStyle: Sendable, Equatable {
         borderColor: UIColor = Defaults.border,
         focusedBorderColor: UIColor? = Defaults.focus,
         errorColor: UIColor = Defaults.error,
+        brandMarkBorderColor: UIColor? = nil,
         borderWidth: CGFloat = 1,
         cornerRadius: CGFloat = 12,
+        cornerSmoothing: CGFloat? = nil,
         holderHeight: CGFloat = 46,
         rowHeight: CGFloat = 40,
         horizontalPadding: CGFloat = 14,
@@ -158,8 +171,10 @@ public struct PayriffCardFormStyle: Sendable, Equatable {
         self.borderColor = borderColor
         self.focusedBorderColor = focusedBorderColor
         self.errorColor = errorColor
+        self.brandMarkBorderColor = brandMarkBorderColor
         self.borderWidth = borderWidth
         self.cornerRadius = cornerRadius
+        self.cornerSmoothing = cornerSmoothing
         self.holderHeight = holderHeight
         self.rowHeight = rowHeight
         self.horizontalPadding = horizontalPadding
@@ -186,6 +201,8 @@ public struct PayriffCardFormStyle: Sendable, Equatable {
         @usableFromInline static let border = UIColor(light: 0xECEEF0, dark: 0x3F4145)
         /// Payriff's brand colour.
         @usableFromInline static let focus = UIColor(rgb: 0x4DBDC6)
+        /// The border of the brand mark's badge: `#D1D1D6`, in light and dark mode.
+        @usableFromInline static let brandMarkBorder = UIColor(rgb: CardBrandMark.Color.border)
     }
 }
 

@@ -40,10 +40,18 @@ final class PaymentSheet: NSObject {
     private(set) var privacyCover: PrivacyCoverView?
 
     /// - Parameters:
-    ///   - language: The language of the sheet's texts.
+    ///   - language: The language of the sheet's texts. In Arabic the sheet is right to left
+    ///     (CONTRACT §19.3).
+    ///   - strings: Your texts, which replace the built-in ones (CONTRACT §18.6).
     ///   - websiteDataStore: The payment's non-persistent website data store (CONTRACT §9.1a).
-    init(language: PayriffLanguage, websiteDataStore: WKWebsiteDataStore) {
-        let strings = PayriffStrings(language: language)
+    init(language: PayriffLanguage, strings overrides: PayriffStrings = PayriffStrings(), websiteDataStore: WKWebsiteDataStore) {
+        // CONTRACT §18.6: the page-load error takes your `pageLoadError`, else your errorMessages
+        // text for NETWORK_ERROR, else the built-in text.
+        var yours = overrides
+        if PayriffStrings.nonBlank(yours.pageLoadError) == nil, let text = yours.errorMessage(for: .networkError) {
+            yours.pageLoadError = text
+        }
+        let strings = yours.merged(over: PayriffStrings(language: language))
         self.strings = strings
         let webView = Self.makeWebView(configuration: Self.makeConfiguration(websiteDataStore: websiteDataStore))
         let rootPage = PaymentPageViewController(webView: webView, strings: strings)
@@ -54,6 +62,11 @@ final class PaymentSheet: NSObject {
 
         webView.navigationDelegate = self
         webView.uiDelegate = self
+        if language.isRightToLeft {
+            // The sheet's chrome follows the language, whatever the host's direction.
+            navigationController.view.semanticContentAttribute = .forceRightToLeft
+            navigationController.navigationBar.semanticContentAttribute = .forceRightToLeft
+        }
         navigationController.modalPresentationStyle = .pageSheet
         navigationController.isModalInPresentation = true
         if let sheet = navigationController.sheetPresentationController {
@@ -304,7 +317,9 @@ extension PaymentSheet {
         showOverlay(nil, endsConfirmation: false)
     }
 
-    /// Shows `page_load_error` with "Try again" and "Close" (CONTRACT §16.8).
+    /// Shows `page_load_error` with "Try again" and "Close" (CONTRACT §16.8): your
+    /// ``PayriffStrings/pageLoadError``, else your ``PayriffStrings/errorMessages`` text for
+    /// `NETWORK_ERROR`, else the built-in text (CONTRACT §18.6).
     func showPageLoadError() {
         showOverlay(ErrorOverlayView(
             message: strings[.pageLoadError],

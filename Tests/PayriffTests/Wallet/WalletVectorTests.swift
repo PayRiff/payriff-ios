@@ -144,7 +144,7 @@ struct WalletVectorTests {
 
     // MARK: applePayRequests
 
-    @Test("wallet.json applePayRequests: merchant identifier, country, currency, Visa and Mastercard with 3-D Secure, one final total line", arguments: WalletVectors.applePayRequestCases)
+    @Test("wallet.json applePayRequests: merchant identifier, country, currency, Visa and Mastercard (and mada in region sa) with 3-D Secure, one final total line", arguments: WalletVectors.applePayRequestCases)
     func applePayRequests(_ vector: WalletVectors.ApplePayRequestCase) throws {
         let region = try #require(PayriffRegion(rawValue: vector.region))
         let config = PayriffApplePayConfig(merchantIdentifier: vector.config.merchantIdentifier, merchantName: vector.config.merchantName)
@@ -166,12 +166,12 @@ struct WalletVectorTests {
         #expect(request.label == item.label)
         #expect(request.amount == item.amount)
         #expect(item.type == "final")
-        #expect(ApplePayRequest.networkNames == expect.supportedNetworks)
+        #expect(request.networkNames == expect.supportedNetworks)
         #expect(ApplePayRequest.capabilityNames == expect.merchantCapabilities)
 
         #if canImport(PassKit)
         // The PassKit request itself.
-        let networks: [String: PKPaymentNetwork] = ["visa": .visa, "masterCard": .masterCard]
+        let networks: [String: PKPaymentNetwork] = ["visa": .visa, "masterCard": .masterCard, "mada": .mada]
         let capabilities: [String: PKMerchantCapability] = ["threeDSecure": .threeDSecure]
         let payment = request.paymentRequest()
         #expect(payment.merchantIdentifier == expect.merchantIdentifier)

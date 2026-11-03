@@ -188,7 +188,8 @@ struct CardFormTests {
         #expect(abs(frame(number, in: form).minX - box.minX - 14) < 0.5, "horizontalPadding")
         #expect(abs(frame(cvv, in: form).minX - cvvCell.minX - 14) < 0.5)
         let markFrame = frame(mark, in: form)
-        #expect(markFrame.size == CGSize(width: 36, height: 24))
+        // Converted frames can be off by a rounding error (24.000000000000014).
+        #expect(abs(markFrame.width - 36) < 0.001 && abs(markFrame.height - 24) < 0.001, "\(markFrame.size)")
         #expect(markFrame.minX >= frame(number, in: form).maxX)
         #expect(abs(box.maxX - markFrame.maxX - 14) < 0.5, "on the trailing side")
         #expect(abs(markFrame.midY - numberRow.midY) < 0.5)

@@ -63,7 +63,6 @@ final class CardFormSectionView: UIView {
         }
 
         box.clipsToBounds = true
-        box.layer.cornerCurve = .continuous
         box.addSubview(content)
 
         titleLabel.numberOfLines = 0
@@ -113,7 +112,8 @@ final class CardFormSectionView: UIView {
         return divider
     }
 
-    func apply(_ style: PayriffCardFormStyle) {
+    /// Gives the section `style`; `cornerSmoothing` is the form's (CONTRACT §18.2).
+    func apply(_ style: PayriffCardFormStyle, cornerSmoothing: CGFloat = 0) {
         self.style = style
         titleLabel.font = Self.scaledFont(style.labelTextStyle.font, relativeTo: .subheadline)
         titleLabel.textColor = style.labelTextStyle.color ?? PayriffCardFormStyle.Defaults.text
@@ -122,8 +122,7 @@ final class CardFormSectionView: UIView {
         errorLabel.font = Self.scaledFont(style.errorTextStyle.font, relativeTo: .footnote)
         errorLabel.textColor = style.errorTextStyle.color ?? style.errorColor
         box.backgroundColor = style.fieldBackgroundColor
-        box.layer.cornerRadius = style.cornerRadius
-        box.layer.borderWidth = style.borderWidth
+        box.shape.update(cornerRadius: style.cornerRadius, smoothing: cornerSmoothing, borderWidth: style.borderWidth)
         let height = rowHeight(in: style)
         for cell in cells { cell.apply(style, height: height) }
         for divider in dividers { divider.backgroundColor = style.borderColor }
@@ -248,18 +247,28 @@ final class CardFieldCell: UIView, UIGestureRecognizerDelegate {
     }
 }
 
-/// The outlined box of a section. Its border colour follows light and dark mode.
+/// The outlined box of a section: its rounded rectangle, with the style's corner smoothing
+/// (CONTRACT §18.2), clips the rows and carries the outline. Its border colour follows light and
+/// dark mode.
 @MainActor
 final class CardFormBox: UIView {
     var borderUIColor: UIColor = PayriffCardFormStyle.Defaults.border {
-        didSet { resolveBorderColor() }
+        didSet { shape.borderColor = borderUIColor }
     }
+
+    /// The box's shape: the fill, the clipping and the outline; continuous corners without
+    /// smoothing, as in rc.3.
+    private(set) lazy var shape: SmoothedShape = {
+        let shape = SmoothedShape(view: self, defaultCornerCurve: .continuous)
+        shape.borderColor = borderUIColor
+        return shape
+    }()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         if #available(iOS 17.0, *) {
             registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (box: CardFormBox, _: UITraitCollection) in
-                box.resolveBorderColor()
+                box.shape.resolveColors()
             }
         }
     }
@@ -272,12 +281,7 @@ final class CardFormBox: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         // UIKit lays views out again when the appearance changes.
-        resolveBorderColor()
-    }
-
-    /// A layer's border colour is a `CGColor`: resolve the dynamic colour for the current traits.
-    private func resolveBorderColor() {
-        layer.borderColor = borderUIColor.resolvedColor(with: traitCollection).cgColor
+        shape.layout()
     }
 }
 #endif

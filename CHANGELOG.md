@@ -1,3 +1,30 @@
+## [1.0.0-rc.4] - 2026-11-04
+
+Design-system options (CONTRACT revision 8, §18) and the Payriff.js 1.3.1 alignment (revision 9, §19). Every new option is optional; without them the screens look and behave as before.
+
+### Added
+
+- `PayriffPaymentViewStyle.payButtonTitle`: the Pay button's whole text in every state and language, with no amount or currency added; trimmed, blank counts as `nil`. It wins over `payButtonLabel` and `PayriffStrings.pay`. The Apple Pay sheet and the bank's 3-D Secure page still show the order's real amount: show the customer the amount they will be charged yourself.
+- Corner smoothing: `PayriffPaymentViewStyle.cornerSmoothing` (0…1, default 0) and `PayriffCardFormStyle.cornerSmoothing` (default `nil`: the payment view's, else 0), as Figma's corner smoothing (the `figma-squircle` algorithm). It applies to the fields, the card box, the brand mark's badge, the Pay button and the badges. 0 keeps the corners of rc.3; above 0 the SDK draws the path itself with shape layers, and a border is stroked inside the bounds. Apple's Apple Pay button and the 3-D Secure sheet keep their own corners.
+- `PayriffPaymentViewStyle.buttonDisabledColor` and `buttonDisabledTextColor`: with either set, a disabled Pay button is drawn at full opacity in them instead of at 50%.
+- `PayriffPaymentViewStyle.badgeBorderColor` (default `#ECEEF0`) for the badges' frames, which the SDK now draws in code around frameless Visa and Mastercard marks; in the payment view it also colours the brand mark's border. `PayriffCardFormStyle.brandMarkBorderColor` (default `#D1D1D6`) sets the brand mark's border on its own.
+- `PayriffStrings`: your text for any text of the card form, the payment view and the 3-D Secure sheet, on `PayriffConfig.strings` for every screen or `PayriffPaymentView.strings` (`PayriffPaymentScreen(strings:)`) for one view and the sheets it opens. The view's text wins, then the configuration's, then the built-in one; blank counts as not set. `errorMessages` gives the on-screen error lines by error code (the line under Pay and the 3-D Secure sheet's error screen): a line with a text of its own takes it first (`deviceNotSupported`, `notPayable`, `pageLoadError`), then the entry of its code (`DEVICE_COMPROMISED`, `ORDER_NOT_PAYABLE`, `NETWORK_ERROR`), then the built-in text; any other error's line takes its code's entry, else the error's message. `PayriffError.message` in results stays English. The texts of the 3-D Secure sheet follow the new type; `PayriffConfig`'s description leaves `strings` out.
+- `PayriffPaymentView.onPaymentStarted(PayriffPaymentMethod)`, `onOrderLoaded(PayriffClientOrder)` and `onLoadFailed(PayriffError)`, and the same parameters on `PayriffPaymentScreen`. `PayriffPaymentMethod`: `card`, `applePay`, `googlePay` (never reported on iOS).
+- Right to left: the views follow the app's layout direction, and Arabic always makes them right to left, the 3-D Secure sheet's chrome too. Rows mirror and the brand mark moves to the left; the card number, the expiry and the CVC and their placeholders stay left to right and aligned left.
+- `PayriffLanguage.ar` (Arabic) with the texts of Payriff.js 1.3.1; the number, expiry and CVC placeholders stay Latin. An `ar*` device language gives Arabic; a device language the SDK does not have gives English in region `az` and Arabic in region `sa`. `PayriffLanguage(localeIdentifier:region:)` and `PayriffLanguage.device(region:)`.
+- mada cards (`PayriffCardBrand.mada`): the 113 mada BINs of Payriff.js 1.3.1, checked first and only once the whole 6- or 8-digit BIN is typed, so a co-badged card shows Visa or Mastercard until then; mada-only BINs are accepted and are "incomplete" while their BIN is typed. The number field shows Payriff.js's mada mark in the usual badge, read as "mada". The badge row stays Visa and Mastercard.
+- `Payriff.isSupported`: always `true` on iOS, because the package requires iOS 16.
+
+### Changed
+
+- The 3-D Secure Method (`THREE_DS` without `accessUrl`) runs as in Payriff.js 1.3.1: the issuer's hidden web view only with both `threeDSMethodUrl` and `threeDSMethodData`, the 3DS Server's with its URL; the SDK waits up to 10 s for their first pages, then calls `GET /three-ds` once with a 60 s timeout (one retry after 1 s on a network error or HTTP 5xx); a `wait` asks again every 2 s for up to 30 s, each time the same way. A challenge or a redirect then opens in the 3-D Secure sheet; anything else, an error included, goes to status polling. The hidden web views stay until then. A `wait` from `/pay` is handled the same way. The loop of 30 `/three-ds` calls a second apart is gone.
+- Apple Pay in region `sa` offers mada, Visa and Mastercard (`PKPaymentNetwork.mada` first), in `canMakePayments` and in the request; region `az` keeps Visa and Mastercard.
+- The payment view's padding stays on its left and right in a right-to-left layout, as `UIEdgeInsets` and the safe area are.
+
+### Removed
+
+- The framed `visa` and `mastercard` images: the SDK ships `visa-mark` and `mastercard-mark` and draws the frames.
+
 ## [1.0.0-rc.3] - 2026-11-03
 
 In-app Apple Pay (CONTRACT revision 7, §17).

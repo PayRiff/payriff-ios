@@ -27,10 +27,13 @@ struct PaymentViewState: Equatable {
     private(set) var isFinished = false
     /// Why the order can no longer be paid after a payment: a fatal error or `ORDER_NOT_PAYABLE`.
     private(set) var paymentError: PayriffError?
-    /// The texts, in the view's language.
+    /// The texts, in the view's language, with your texts (CONTRACT §18.6).
     var strings: CardStrings
     /// The style's word for the Pay button in place of `view.pay`; `nil` keeps `view.pay`.
     var payButtonLabel: String?
+    /// The style's whole text of the Pay button (CONTRACT §18.1); `nil` keeps the word and the
+    /// amount.
+    var payButtonTitle: String?
     /// Whether a fatal error was reported through `onResult`; it is reported once.
     private(set) var reportedFatalError = false
     /// `DEVICE_COMPROMISED`, once the device integrity check refused card payments on this device
@@ -55,10 +58,13 @@ struct PaymentViewState: Equatable {
         }
     }
 
-    /// The Pay button's text: `view.pay` (or the style's ``payButtonLabel``), then the amount and
-    /// the currency once the order is loaded ("Pay 1.02 AZN"); the word alone while it loads.
+    /// The Pay button's text (CONTRACT §18.1, `strings_override.json` → `payButton`): the style's
+    /// ``payButtonTitle`` as it is; else `view.pay` (or the style's ``payButtonLabel``, or your
+    /// ``PayriffStrings/pay``), then the amount and the currency once the order is loaded ("Pay
+    /// 1.02 AZN"), the word alone while it loads.
     var payTitle: String {
-        // A blank label counts as none (CONTRACT §16.14).
+        // A blank title or label counts as none (CONTRACT §16.14, §18.1).
+        if let title = Self.nonBlank(payButtonTitle) { return title }
         let pay = Self.nonBlank(payButtonLabel) ?? strings.view(.pay)
         guard let order = loadedOrder, let amount = order.amount else { return pay }
         let currency = order.currency?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -90,14 +96,18 @@ struct PaymentViewState: Equatable {
     /// why the order cannot be paid (`retrieveOrder`'s error message, `view.notPayable` in the
     /// view's language for an order that loaded but cannot be paid by card, or the error that
     /// ended a payment); `nil` while the order loads or can be paid (CONTRACT §16.14, §16.16).
+    /// Your texts come first (CONTRACT §18.6): the device line and the not-payable line take your
+    /// ``PayriffStrings/deviceNotSupported`` and ``PayriffStrings/notPayable``, else your
+    /// ``PayriffStrings/errorMessages`` text for `DEVICE_COMPROMISED` and `ORDER_NOT_PAYABLE`; the
+    /// line of any other error takes your ``PayriffStrings/errorMessages`` text for its code.
     var errorMessage: String? {
-        if deviceRefusal != nil { return strings.view(.deviceNotSupported) }
+        if deviceRefusal != nil { return strings.errorLine(.deviceNotSupported, code: .deviceCompromised) }
         if let paymentError { return message(of: paymentError) }
         switch order {
         case .loading, .payable:
             return nil
         case .notPayable:
-            return strings.view(.notPayable)
+            return strings.errorLine(.notPayable, code: .orderNotPayable)
         case .failed(let error):
             return message(of: error)
         }
@@ -200,8 +210,10 @@ struct PaymentViewState: Equatable {
         if error.isFatal { reportedFatalError = true }
     }
 
-    /// An error's message for the error line, or `view.notPayable` when it has none.
+    /// An error's line: your ``PayriffStrings/errorMessages`` text for its code, else its message,
+    /// else `view.notPayable` when it has none.
     private func message(of error: PayriffError) -> String {
+        if let text = strings.overrides.errorMessage(for: error.code) { return text }
         let message = error.message.trimmingCharacters(in: .whitespacesAndNewlines)
         return message.isEmpty ? strings.view(.notPayable) : message
     }

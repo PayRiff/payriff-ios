@@ -13,6 +13,8 @@ final class CardFlowPresenter: CardFlowUI {
     private weak var anchor: UIView?
     private weak var explicitPresenter: UIViewController?
     private let language: PayriffLanguage
+    /// Your texts for the 3DS sheet (CONTRACT §18.6).
+    private let strings: PayriffStrings
     private let opener: any ExternalURLOpening
     private var sheet: PaymentSheet?
     /// The hidden web views of the 3DS method (internal for tests).
@@ -23,10 +25,17 @@ final class CardFlowPresenter: CardFlowUI {
     /// reaches the app's default store or the disk, and the data goes away with the payment.
     private(set) var websiteDataStore: WKWebsiteDataStore?
 
-    init(anchor: UIView?, presenter: UIViewController?, language: PayriffLanguage, opener: any ExternalURLOpening) {
+    init(
+        anchor: UIView?,
+        presenter: UIViewController?,
+        language: PayriffLanguage,
+        strings: PayriffStrings = PayriffStrings(),
+        opener: any ExternalURLOpening
+    ) {
         self.anchor = anchor
         self.explicitPresenter = presenter
         self.language = language
+        self.strings = strings
         self.opener = opener
     }
 
@@ -49,7 +58,7 @@ final class CardFlowPresenter: CardFlowUI {
 
     /// A 3DS sheet whose web view keeps its website data in the payment's store.
     func makeThreeDSSheet() -> PaymentSheet {
-        PaymentSheet(language: language, websiteDataStore: paymentWebsiteDataStore())
+        PaymentSheet(language: language, strings: strings, websiteDataStore: paymentWebsiteDataStore())
     }
 
     /// The payment's website data store, made on first use.
@@ -101,9 +110,14 @@ final class CardFlowPresenter: CardFlowUI {
         opener.open(url)
     }
 
-    func startMethodFrames(_ requests: [URLRequest], apiHost: String) {
+    func startMethodFrames(_ requests: [URLRequest], apiHost: String, onFirstLoads: @escaping @MainActor () -> Void) {
         let window = anchor?.window ?? resolvePresenter()?.viewIfLoaded?.window
-        methodFrames.start(requests, apiHost: apiHost, websiteDataStore: paymentWebsiteDataStore(), in: window)
+        methodFrames.start(requests, apiHost: apiHost, websiteDataStore: paymentWebsiteDataStore(), in: window, onFirstLoads: onFirstLoads)
+    }
+
+    /// ``startMethodFrames(_:apiHost:onFirstLoads:)`` without waiting for the first pages.
+    func startMethodFrames(_ requests: [URLRequest], apiHost: String) {
+        startMethodFrames(requests, apiHost: apiHost, onFirstLoads: {})
     }
 
     func stopMethodFrames() {
@@ -111,22 +125,35 @@ final class CardFlowPresenter: CardFlowUI {
     }
 }
 
-/// The hidden web views of the 3DS method (CONTRACT §16.7): attached to the window so WebKit runs
-/// them normally, but invisible, without interaction and hidden from VoiceOver. They follow the
-/// §16.8 navigation rules, never open other apps or windows, and never show JavaScript dialogs.
+/// The hidden web views of the 3-D Secure Method (CONTRACT §19.1): attached to the window so
+/// WebKit runs them normally, but invisible, without interaction and hidden from VoiceOver. They
+/// follow the §16.8 navigation rules, never open other apps or windows, and never show JavaScript
+/// dialogs. They report when each has finished loading its first page, loaded or failed.
 @MainActor
 final class ThreeDSMethodFrames: NSObject, WKNavigationDelegate {
     /// The running hidden web views (internal for tests).
     private(set) var webViews: [WKWebView] = []
     private var navigators: [ObjectIdentifier: ThreeDSNavigator] = [:]
+    /// The web views whose first page has not finished loading yet.
+    private var pendingFirstLoads: Set<ObjectIdentifier> = []
+    /// Called once every web view has finished loading its first page.
+    private var onFirstLoads: (@MainActor () -> Void)?
 
     /// The number of running hidden web views (tests).
     var count: Int { webViews.count }
 
-    /// Loads each request in a hidden web view of its own. Their website data goes to
+    /// Loads each request in a hidden web view of its own, back to back. Their website data goes to
     /// `websiteDataStore`, the payment's store, which the 3DS sheet shares (CONTRACT §9.1a).
-    func start(_ requests: [URLRequest], apiHost: String, websiteDataStore: WKWebsiteDataStore, in window: UIWindow?) {
+    /// `onFirstLoads` runs once every web view has finished loading its first page.
+    func start(
+        _ requests: [URLRequest],
+        apiHost: String,
+        websiteDataStore: WKWebsiteDataStore,
+        in window: UIWindow?,
+        onFirstLoads: @escaping @MainActor () -> Void = {}
+    ) {
         stop()
+        self.onFirstLoads = onFirstLoads
         for request in requests {
             let configuration = PaymentSheet.makeConfiguration(websiteDataStore: websiteDataStore)
             configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
@@ -137,10 +164,12 @@ final class ThreeDSMethodFrames: NSObject, WKNavigationDelegate {
             webView.accessibilityElementsHidden = true
             webView.navigationDelegate = self
             navigators[ObjectIdentifier(webView)] = ThreeDSNavigator(apiHost: apiHost)
+            pendingFirstLoads.insert(ObjectIdentifier(webView))
             window?.addSubview(webView)
             webViews.append(webView)
             webView.load(request)
         }
+        if pendingFirstLoads.isEmpty { finishFirstLoads() }
     }
 
     func stop() {
@@ -151,6 +180,36 @@ final class ThreeDSMethodFrames: NSObject, WKNavigationDelegate {
         }
         webViews.removeAll()
         navigators.removeAll()
+        pendingFirstLoads.removeAll()
+        onFirstLoads = nil
+    }
+
+    /// The web view finished loading its first page, loaded or failed.
+    private func firstLoadEnded(_ webView: WKWebView) {
+        guard pendingFirstLoads.remove(ObjectIdentifier(webView)) != nil, pendingFirstLoads.isEmpty else { return }
+        finishFirstLoads()
+    }
+
+    private func finishFirstLoads() {
+        let callback = onFirstLoads
+        onFirstLoads = nil
+        callback?()
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        firstLoadEnded(webView)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
+        firstLoadEnded(webView)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+        firstLoadEnded(webView)
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        firstLoadEnded(webView)
     }
 
     func webView(
@@ -270,6 +329,7 @@ extension Payriff {
             anchor: form,
             presenter: presenter,
             language: form.effectiveLanguage,
+            strings: form.effectiveStrings,
             opener: opener ?? ApplicationURLOpener()
         )
         let flow = CardPaymentFlow(

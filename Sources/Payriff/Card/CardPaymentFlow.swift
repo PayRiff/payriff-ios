@@ -22,16 +22,18 @@ protocol CardFlowUI: AnyObject {
     func dismissThreeDS(_ completion: @escaping @MainActor () -> Void)
     /// Hands `url` to the operating system (a bank app).
     func openExternally(_ url: URL)
-    /// Loads each request in its own hidden web view (the 3DS method, CONTRACT §16.7).
-    func startMethodFrames(_ requests: [URLRequest], apiHost: String)
+    /// Loads each request in its own hidden web view (the 3-D Secure Method, CONTRACT §19.1), back
+    /// to back, and calls `onFirstLoads` once every one of them has finished loading its first
+    /// page, loaded or failed.
+    func startMethodFrames(_ requests: [URLRequest], apiHost: String, onFirstLoads: @escaping @MainActor () -> Void)
     /// Destroys the hidden web views.
     func stopMethodFrames()
 }
 
 /// The card payment after the form was validated (CONTRACT §16.7 steps 2–5), independent of
 /// UIKit: load the order, check the device (CONTRACT §16.16), encrypt and `POST /pay`, run
-/// `nextAction` (3-D Secure in the sheet or in hidden web views), then resolve the status.
-/// ``run()`` returns exactly one result.
+/// `nextAction` (3-D Secure in the sheet, or the 3-D Secure Method of CONTRACT §19.1 in hidden web
+/// views), then resolve the status. ``run()`` returns exactly one result.
 ///
 /// It also pays a wallet's token (CONTRACT §17.6, §17.7): check the device, `POST /pay` with the
 /// token and no `x-secret-key`, then the same `nextAction` and status polling. The order was read
@@ -69,9 +71,15 @@ final class CardPaymentFlow: SheetFlowHandling {
         }
     }
 
-    /// `/three-ds` polling: every 1 s, at most 30 requests in one flow.
-    static let threeDSPollInterval: TimeInterval = 1
-    static let threeDSPollLimit = 30
+    /// The 3-D Secure Method step (CONTRACT §19.1, `card_next_action.json` → `threeDsTiming`): the
+    /// hidden web views get at most 10 s for their first pages, `/three-ds` (60 s timeout,
+    /// ``ClientAPIClient/threeDSTimeout``) one retry after 1 s on a network error or HTTP 5xx, and a
+    /// `wait` asks again every 2 s for at most 30 s from the first answer.
+    static let methodLoadTimeout: TimeInterval = 10
+    static let threeDSRetries = 1
+    static let threeDSRetryDelay: TimeInterval = 1
+    static let threeDSWaitInterval: TimeInterval = 2
+    static let threeDSWaitLimit: TimeInterval = 30
     /// `/status` polling: every 2.5 s from the terminal signal, for at most 120 s.
     static let statusPollInterval: TimeInterval = 2.5
     static let statusPollTimeout: TimeInterval = 120
@@ -146,13 +154,16 @@ final class CardPaymentFlow: SheetFlowHandling {
     private var lastCommittedURL: URL?
     private var failedURL: URL?
     private var areMethodFramesRunning = false
+    /// The wait for the hidden web views' first pages, and its 10 s limit.
+    private var methodLoadWaiter: CheckedContinuation<Bool, Never>?
+    private var methodLoadTimer: Task<Void, Never>?
     private var statusPoll: Task<StatusPollOutcome, Never>?
     /// Identifies the current status poll, so an older one never clears a newer one.
     private var statusPollGeneration = 0
     /// The last status `/status` returned.
     private(set) var lastStatus: StatusSnapshot?
-    /// How many `/three-ds` requests were sent.
-    private(set) var threeDSPolls = 0
+    /// How many `/three-ds` requests were sent, retries included.
+    private(set) var threeDSRequests = 0
 
     init(orderId: String, card: CardDetails, apiHost: String, dependencies: Dependencies, ui: any CardFlowUI) {
         self.orderId = orderId
@@ -279,92 +290,166 @@ final class CardPaymentFlow: SheetFlowHandling {
         return await runNextAction(action)
     }
 
-    // MARK: - nextAction (CONTRACT §16.7 step 4)
+    // MARK: - nextAction (CONTRACT §16.7 step 4, §19.1)
 
-    private func runNextAction(_ first: CardNextAction) async -> PayriffResult {
-        var action = first
-        while true {
-            switch action {
-            case .challenge(let url, let form):
-                return await runSheet(Self.formPost(url, fields: form.map { ($0.key, $0.value) }))
-            case .redirect(let url):
-                return await runSheet(URLRequest(url: url))
-            case .checkStatus:
-                return await pollToResult()
-            case .invalid:
-                return await singleCheck(otherwise: PayriffError(
-                    code: .unexpectedResponse,
-                    message: "Payriff returned a next step the SDK cannot run safely."
-                ))
-            case .method(let methodURL, let methodData, let serverURL):
-                startMethodFrames(methodURL: methodURL, methodData: methodData, serverURL: serverURL)
-            case .wait:
-                break
-            }
-            // The /three-ds loop, shared by every wait and method step of this flow.
-            switch await pollThreeDS() {
-            case .next(let next):
-                if case .method = next {
-                    action = next
-                    continue
-                }
-                stopMethodFramesIfNeeded()
-                action = next
-            case .exhausted:
-                stopMethodFramesIfNeeded()
-                Log.info("No 3-D Secure step after \(threeDSPolls) /three-ds requests; checking the status.")
-                return await pollToResult()
-            case .failed(let error):
-                stopMethodFramesIfNeeded()
-                return await singleCheck(otherwise: error)
-            }
+    private func runNextAction(_ action: CardNextAction) async -> PayriffResult {
+        switch action {
+        case .challenge, .redirect:
+            return await runThreeDSStep(action)
+        case .checkStatus:
+            return await pollToResult()
+        case .invalid:
+            return await singleCheck(otherwise: PayriffError(
+                code: .unexpectedResponse,
+                message: "Payriff returned a next step the SDK cannot run safely."
+            ))
+        case .method(let methodURL, let methodData, let serverURL):
+            return await runThreeDSMethod(methodURL: methodURL, methodData: methodData, serverURL: serverURL)
+        case .wait:
+            // A `wait` from /pay is handled like one from /three-ds (CONTRACT §19.1): the card has
+            // already been sent.
+            return await handOver(await whileWaiting(.success(.wait)))
         }
     }
 
-    private enum ThreeDSPollResult {
-        case next(CardNextAction)
-        case exhausted
-        case failed(PayriffError)
-    }
-
-    /// Polls `/three-ds` every second until it returns a step to run. `wait`, a `method` with
-    /// nothing to post and `NETWORK_ERROR` continue; the loop is limited to
-    /// ``threeDSPollLimit`` requests per flow.
-    private func pollThreeDS() async -> ThreeDSPollResult {
-        while threeDSPolls < Self.threeDSPollLimit {
-            do {
-                try await dependencies.clock.sleep(for: Self.threeDSPollInterval)
-            } catch {
-                return .exhausted
-            }
-            threeDSPolls += 1
-            switch await client.threeDS(orderId) {
-            case .failure(let error) where error.code == .networkError:
-                continue
-            case .failure(let error):
-                return .failed(error)
-            case .success(let next):
-                if next == .wait || next.isEmptyMethod { continue }
-                Log.info("GET /three-ds -> \(next)")
-                return .next(next)
-            }
-        }
-        return .exhausted
-    }
-
-    private func startMethodFrames(methodURL: URL?, methodData: String?, serverURL: URL?) {
+    /// The 3-D Secure Method (CONTRACT §19.1): the hidden web views, at most 10 s for their first
+    /// pages, then one `/three-ds` and its `wait`s, then the next step. The hidden web views stay
+    /// until then.
+    private func runThreeDSMethod(methodURL: URL?, methodData: String?, serverURL: URL?) async -> PayriffResult {
         var requests: [URLRequest] = []
-        if let methodURL {
-            requests.append(Self.formPost(methodURL, fields: [("threeDSMethodData", methodData ?? "")]))
+        // Step 1: the issuer's page only with both its URL and its data.
+        if let methodURL, let methodData {
+            requests.append(Self.formPost(methodURL, fields: [("threeDSMethodData", methodData)]))
         }
         if let serverURL {
             requests.append(Self.formPost(serverURL, fields: []))
         }
-        guard !requests.isEmpty else { return }
+        // Step 2: the bank needs the browser data before /three-ds, or it authenticates without it.
+        if !requests.isEmpty {
+            Log.info("Running the 3DS method in \(requests.count) hidden web view(s).")
+            if await !runMethodFrames(requests) {
+                Log.info("The 3DS method pages did not load within \(Int(Self.methodLoadTimeout)) s; asking /three-ds anyway.")
+            }
+        }
+        // Steps 3 and 4.
+        let answer = await whileWaiting(await threeDSAnswer())
+        // Step 6: the hidden web views go when the next step takes over.
         stopMethodFramesIfNeeded()
-        Log.info("Running the 3DS method in \(requests.count) hidden web view(s).")
+        // Step 5.
+        return await handOver(answer)
+    }
+
+    /// Step 4 of CONTRACT §19.1: while `/three-ds` says `wait`, asks again every 2 s, for at most
+    /// 30 s from `first`.
+    private func whileWaiting(_ first: Result<CardNextAction, PayriffError>) async -> Result<CardNextAction, PayriffError> {
+        let clock = dependencies.clock
+        let start = clock.now
+        var answer = first
+        while case .success(.wait) = answer {
+            if clock.now - start + Self.threeDSWaitInterval > Self.threeDSWaitLimit {
+                Log.info("/three-ds still says wait after \(Int(Self.threeDSWaitLimit)) s.")
+                break
+            }
+            do {
+                try await clock.sleep(for: Self.threeDSWaitInterval)
+            } catch {
+                break
+            }
+            answer = await threeDSAnswer()
+        }
+        return answer
+    }
+
+    /// Step 5 of CONTRACT §19.1: a challenge with `accessUrl` or a redirect runs in the 3DS sheet;
+    /// anything else, an error included, goes to status polling.
+    private func handOver(_ answer: Result<CardNextAction, PayriffError>) async -> PayriffResult {
+        switch answer {
+        case .success(let next):
+            switch next {
+            case .challenge, .redirect:
+                return await runThreeDSStep(next)
+            case .method, .wait, .checkStatus, .invalid:
+                Log.info("No 3-D Secure page to show after \(next); checking the status.")
+                return await pollToResult()
+            }
+        case .failure(let error):
+            Log.warning("GET /three-ds failed: \(error.code.rawValue); checking the status.")
+            return await pollToResult()
+        }
+    }
+
+    /// A challenge or a redirect in the 3DS sheet.
+    private func runThreeDSStep(_ action: CardNextAction) async -> PayriffResult {
+        switch action {
+        case .challenge(let url, let form):
+            return await runSheet(Self.formPost(url, fields: form.map { ($0.key, $0.value) }))
+        case .redirect(let url):
+            return await runSheet(URLRequest(url: url))
+        case .method, .wait, .checkStatus, .invalid:
+            return await pollToResult()
+        }
+    }
+
+    /// One `GET /three-ds` (CONTRACT §19.1 step 3), with ``threeDSRetries`` retry after
+    /// ``threeDSRetryDelay`` on a network error or an HTTP 5xx. A refused certificate is not
+    /// retried: nothing was sent.
+    private func threeDSAnswer() async -> Result<CardNextAction, PayriffError> {
+        var retries = 0
+        while true {
+            threeDSRequests += 1
+            let answer = await client.threeDS(orderId)
+            if case .failure(let error) = answer, Self.isRetryableThreeDSError(error), retries < Self.threeDSRetries {
+                retries += 1
+                Log.warning("GET /three-ds failed (\(error.code.rawValue)\(error.httpStatus.map { " HTTP \($0)" } ?? "")); retrying once in \(Int(Self.threeDSRetryDelay)) s.")
+                do {
+                    try await dependencies.clock.sleep(for: Self.threeDSRetryDelay)
+                } catch {
+                    return answer
+                }
+                continue
+            }
+            if case .success(let next) = answer { Log.info("GET /three-ds -> \(next)") }
+            return answer
+        }
+    }
+
+    /// Whether a `/three-ds` failure gets a retry: a network error that may pass, or an HTTP 5xx.
+    static func isRetryableThreeDSError(_ error: PayriffError) -> Bool {
+        if error.code == .networkError { return error.isRetryable }
+        return error.httpStatus.map { (500...599).contains($0) } ?? false
+    }
+
+    /// Starts the hidden web views and waits until each has finished loading its first page, for
+    /// at most ``methodLoadTimeout``. Returns whether they all did in time.
+    private func runMethodFrames(_ requests: [URLRequest]) async -> Bool {
+        stopMethodFramesIfNeeded()
         areMethodFramesRunning = true
-        ui.startMethodFrames(requests, apiHost: apiHost)
+        let clock = dependencies.clock
+        return await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            methodLoadWaiter = continuation
+            ui.startMethodFrames(requests, apiHost: apiHost) { [weak self] in
+                self?.methodFramesDidLoad(true)
+            }
+            // The web views may have answered at once.
+            guard methodLoadWaiter != nil else { return }
+            methodLoadTimer = Task { @MainActor [weak self] in
+                do {
+                    try await clock.sleep(for: Self.methodLoadTimeout)
+                } catch {
+                    return
+                }
+                self?.methodFramesDidLoad(false)
+            }
+        }
+    }
+
+    /// The hidden web views' first pages finished (`loaded`), or their 10 s ran out.
+    private func methodFramesDidLoad(_ loaded: Bool) {
+        methodLoadTimer?.cancel()
+        methodLoadTimer = nil
+        guard let waiter = methodLoadWaiter else { return }
+        methodLoadWaiter = nil
+        waiter.resume(returning: loaded)
     }
 
     private func stopMethodFramesIfNeeded() {

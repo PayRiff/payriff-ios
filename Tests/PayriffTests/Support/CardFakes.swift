@@ -134,6 +134,10 @@ final class FakeCardFlowUI: CardFlowUI {
 
     private(set) var events: [Event] = []
     var presentSucceeds = true
+    /// Whether the hidden web views report their first pages at once; `false` keeps them loading
+    /// until ``finishMethodLoads()`` (CONTRACT §19.1).
+    var methodFramesLoadAtOnce = true
+    private var methodLoadsDone: (@MainActor () -> Void)?
     /// The answer to close confirmations; `nil` keeps the dialog pending.
     var confirmAnswer: Bool? = true
     private(set) weak var sheetFlow: (any SheetFlowHandling)?
@@ -162,7 +166,21 @@ final class FakeCardFlowUI: CardFlowUI {
     }
 
     func openExternally(_ url: URL) { events.append(.openExternally(url)) }
-    func startMethodFrames(_ requests: [URLRequest], apiHost: String) { events.append(.startMethod(requests)) }
+    func startMethodFrames(_ requests: [URLRequest], apiHost: String, onFirstLoads: @escaping @MainActor () -> Void) {
+        events.append(.startMethod(requests))
+        if methodFramesLoadAtOnce {
+            onFirstLoads()
+        } else {
+            methodLoadsDone = onFirstLoads
+        }
+    }
+
+    /// The hidden web views finish their first pages.
+    func finishMethodLoads() {
+        let done = methodLoadsDone
+        methodLoadsDone = nil
+        done?()
+    }
     func stopMethodFrames() { events.append(.stopMethod) }
 
     var loadedRequests: [URLRequest] {

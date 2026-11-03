@@ -12,6 +12,7 @@ import UIKit
 /// style.buttonColor = .systemIndigo
 /// style.buttonCornerRadius = 8
 /// style.payButtonLabel = "Pay now"   // "Pay now 1.02 AZN"
+/// style.cornerSmoothing = 0.6        // iOS-like corners everywhere
 /// style.showPoweredBy = false
 /// style.formStyle.cornerRadius = 8
 ///
@@ -36,12 +37,40 @@ public struct PayriffPaymentViewStyle: Sendable, Equatable {
     /// white. The spinner shown while paying takes the same colour.
     public var buttonTextStyle: PayriffCardFormStyle.TextStyle
 
+    /// The fill of the disabled Pay button (CONTRACT §18.3). Defaults to `nil`. With this or
+    /// ``buttonDisabledTextColor`` set, a disabled Pay button is drawn at full opacity in these
+    /// colours, ``buttonColor`` standing in for a `nil` one; with neither, it is the enabled button
+    /// at 50% opacity. The button is disabled while the order loads or cannot be paid, while the
+    /// form is incomplete and while paying.
+    public var buttonDisabledColor: UIColor?
+
+    /// The title and spinner colour of the disabled Pay button (CONTRACT §18.3). Defaults to `nil`:
+    /// the enabled title's colour. See ``buttonDisabledColor``.
+    public var buttonDisabledTextColor: UIColor?
+
     /// The height of the Pay button. Defaults to 44; the button grows with large Dynamic Type
     /// sizes.
     public var buttonHeight: CGFloat
 
     /// The corner radius of the Pay button. Defaults to 16.
     public var buttonCornerRadius: CGFloat
+
+    /// The corner smoothing of every rounded rectangle of the view, from 0 to 1, as Figma's corner
+    /// smoothing (CONTRACT §18.2). 0, the default, keeps the default corners; above 0 the SDK
+    /// draws the smoothed shape itself. Values outside 0…1 are clamped. It applies to the Pay
+    /// button, the badges and the card form, unless ``PayriffCardFormStyle/cornerSmoothing`` of
+    /// ``formStyle`` is set; not to the Apple Pay button.
+    public var cornerSmoothing: CGFloat
+
+    /// The whole text of the Pay button, in every state and language (CONTRACT §18.1): no amount
+    /// or currency is added, also while the amount is unknown, and the spinner still replaces it
+    /// while paying. Trimmed; blank counts as `nil`. It wins over ``payButtonLabel`` and
+    /// ``PayriffStrings/pay``. Defaults to `nil`.
+    ///
+    /// The SDK then never shows the amount on the button, but the Apple Pay sheet and the bank's
+    /// 3-D Secure page still show the order's real amount and currency: show the customer the
+    /// amount they will be charged yourself.
+    public var payButtonTitle: String?
 
     /// The word of the Pay button, in place of "Pay" in the view's language; it is shown as it is
     /// in every language. The amount and the currency still follow it ("Pay now 1.02 AZN"), and
@@ -54,6 +83,12 @@ public struct PayriffPaymentViewStyle: Sendable, Equatable {
 
     /// Whether to show the Mastercard and Visa badges under the Pay button. Defaults to `true`.
     public var showBadges: Bool
+
+    /// The 1-point frames of the badges (CONTRACT §18.4). In this view it is also the border of the
+    /// brand mark's badge in the number field, unless ``PayriffCardFormStyle/brandMarkBorderColor``
+    /// of ``formStyle`` is set. Defaults to `nil`: `#ECEEF0` for the badges, `#D1D1D6` for the
+    /// brand mark.
+    public var badgeBorderColor: UIColor?
 
     /// Whether to show the lock and "Proceed securely by PCI DSS". Defaults to `true`.
     public var showSecureNote: Bool
@@ -93,11 +128,16 @@ public struct PayriffPaymentViewStyle: Sendable, Equatable {
         padding: UIEdgeInsets = UIEdgeInsets(top: 20, left: 20, bottom: 20, right: 20),
         buttonColor: UIColor = Defaults.button,
         buttonTextStyle: PayriffCardFormStyle.TextStyle = PayriffCardFormStyle.TextStyle(size: 16, weight: .semibold),
+        buttonDisabledColor: UIColor? = nil,
+        buttonDisabledTextColor: UIColor? = nil,
         buttonHeight: CGFloat = 44,
         buttonCornerRadius: CGFloat = 16,
+        cornerSmoothing: CGFloat = 0,
+        payButtonTitle: String? = nil,
         payButtonLabel: String? = nil,
         secondaryTextColor: UIColor = Defaults.secondaryText,
         showBadges: Bool = true,
+        badgeBorderColor: UIColor? = nil,
         showSecureNote: Bool = true,
         secureNoteText: String? = nil,
         showPoweredBy: Bool = true,
@@ -110,11 +150,16 @@ public struct PayriffPaymentViewStyle: Sendable, Equatable {
         self.padding = padding
         self.buttonColor = buttonColor
         self.buttonTextStyle = buttonTextStyle
+        self.buttonDisabledColor = buttonDisabledColor
+        self.buttonDisabledTextColor = buttonDisabledTextColor
         self.buttonHeight = buttonHeight
         self.buttonCornerRadius = buttonCornerRadius
+        self.cornerSmoothing = cornerSmoothing
+        self.payButtonTitle = payButtonTitle
         self.payButtonLabel = payButtonLabel
         self.secondaryTextColor = secondaryTextColor
         self.showBadges = showBadges
+        self.badgeBorderColor = badgeBorderColor
         self.showSecureNote = showSecureNote
         self.secureNoteText = secureNoteText
         self.showPoweredBy = showPoweredBy
@@ -139,6 +184,8 @@ public struct PayriffPaymentViewStyle: Sendable, Equatable {
         @usableFromInline static let secondaryText = UIColor(rgb: 0x76787F)
         /// The Pay button's title and spinner.
         static let buttonText = UIColor.white
+        /// The frames of the badges: `#ECEEF0`, in light and dark mode, as the framed images had.
+        static let badgeBorder = UIColor(rgb: 0xECEEF0)
     }
 }
 #endif

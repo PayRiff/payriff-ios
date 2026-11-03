@@ -1,14 +1,15 @@
 import Foundation
 
-/// The images of ``PayriffPaymentView`` (CONTRACT §16.14), from Payriff's hosted payment page:
-/// PNG files in 1x, 2x and 3x (`visa.png`, `visa@2x.png`, `visa@3x.png`, …) in the SDK's resource
-/// bundle. UIKit picks the file for the screen's scale. The lock of the secure line is drawn in
-/// code (``PaymentViewLock``).
+/// The images of ``PayriffPaymentView`` (CONTRACT §16.14, §18.4), from Payriff's hosted payment
+/// page: PNG files in 1x, 2x and 3x (`visa-mark.png`, `visa-mark@2x.png`, `visa-mark@3x.png`, …) in
+/// the SDK's resource bundle. UIKit picks the file for the screen's scale. The badges' frames
+/// (``PaymentViewBadgeView``) and the lock of the secure line (``PaymentViewLock``) are drawn in
+/// code.
 enum PaymentViewAsset: String, CaseIterable, Sendable {
-    /// The Mastercard acceptance badge.
-    case mastercard
-    /// The Visa acceptance badge.
-    case visa
+    /// The Mastercard mark of the badge row, without its frame, on the canvas of the framed badge.
+    case mastercard = "mastercard-mark"
+    /// The Visa mark of the badge row, without its frame, on the canvas of the framed badge.
+    case visa = "visa-mark"
     /// The Payriff logo of the "Powered by" footer in light mode.
     case payriffLogo = "payriff-logo"
     /// The Payriff logo of the footer in dark mode: the wordmark in `#E1E4E8`.
@@ -26,7 +27,7 @@ enum PaymentViewAsset: String, CaseIterable, Sendable {
     /// The file name without the scale suffix and the extension.
     var name: String { rawValue }
 
-    /// The size in points (the 1x file's size in pixels).
+    /// The size in points (the 1x file's size in pixels); a badge's frame has the same size.
     var size: CGSize {
         switch self {
         case .visa: return CGSize(width: 42, height: 28)

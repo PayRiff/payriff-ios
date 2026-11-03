@@ -123,6 +123,9 @@ enum ClientAppID {
 struct ClientAPIClient: Sendable {
     static let getTimeout: TimeInterval = 15
     static let postTimeout: TimeInterval = 30
+    /// `GET /three-ds` waits for the bank's answer: the backend answers once the bank does, in 2–6 s
+    /// and up to about 35 s (CONTRACT §19.1).
+    static let threeDSTimeout: TimeInterval = 60
     static let rateLimitBackoff: [TimeInterval] = [1, 2, 4]
     static let payNetworkRetryDelay: TimeInterval = 1
     static let ordersPath = "/api/v3/client/orders"
@@ -179,9 +182,9 @@ struct ClientAPIClient: Sendable {
         }
     }
 
-    /// `GET /api/v3/client/orders/{orderId}/three-ds`.
+    /// `GET /api/v3/client/orders/{orderId}/three-ds`, with a 60 s timeout (CONTRACT §19.1).
     func threeDS(_ orderId: String) async -> Result<CardNextAction, PayriffError> {
-        await get(orderId, suffix: "/three-ds").map { CardNextAction(payload: Self.payload($0)) }
+        await get(orderId, suffix: "/three-ds", timeout: Self.threeDSTimeout).map { CardNextAction(payload: Self.payload($0)) }
     }
 
     /// `GET /api/v3/client/orders/{orderId}/status`.
@@ -235,13 +238,13 @@ struct ClientAPIClient: Sendable {
         return encoded
     }
 
-    private func get(_ orderId: String, suffix: String) async -> Result<Data, PayriffError> {
+    private func get(_ orderId: String, suffix: String, timeout: TimeInterval = Self.getTimeout) async -> Result<Data, PayriffError> {
         let path: String
         switch Self.path(orderId, suffix: suffix) {
         case .success(let value): path = value
         case .failure(let error): return .failure(error)
         }
-        guard let request = makeRequest(path: path, method: "GET", timeout: Self.getTimeout) else {
+        guard let request = makeRequest(path: path, method: "GET", timeout: timeout) else {
             return .failure(.invalidOrder("orderId does not form a valid URL."))
         }
         return await execute(request, retryNetworkOnce: false)

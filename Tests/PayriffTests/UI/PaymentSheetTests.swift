@@ -278,7 +278,7 @@ final class SheetHarness {
         func confirmThreeDSClose(_ decision: @escaping @MainActor (Bool) -> Void) { decision(true) }
         func dismissThreeDS(_ completion: @escaping @MainActor () -> Void) { sheet.dismiss(completion) }
         func openExternally(_ url: URL) {}
-        func startMethodFrames(_ requests: [URLRequest], apiHost: String) {}
+        func startMethodFrames(_ requests: [URLRequest], apiHost: String, onFirstLoads: @escaping @MainActor () -> Void) { onFirstLoads() }
         func stopMethodFrames() {}
     }
 

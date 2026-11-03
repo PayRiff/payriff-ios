@@ -100,8 +100,10 @@ struct StatusVector: Decodable, Sendable, CustomStringConvertible {
 
 struct LanguageVector: Decodable, Sendable, CustomStringConvertible {
     let locale: String
+    /// The region whose fallback applies (CONTRACT §19.3); `nil` is `az`.
+    let region: String?
     let expected: String
-    var description: String { locale.isEmpty ? "<empty>" : locale }
+    var description: String { (locale.isEmpty ? "<empty>" : locale) + (region.map { " in \($0)" } ?? "") }
 }
 
 /// `result_json.json` (CONTRACT §5.3).
@@ -134,11 +136,11 @@ enum Vectors {
             "rsaWrappedKeyIv", "aesGcm", "payriffPublicKeySpki", "payriffPublicKeySha256",
         ],
         "card_format": ["description", "number", "expiry", "cvv", "holder"],
-        "card_next_action": ["description", "cases"],
+        "card_next_action": ["description", "cases", "methodSteps", "threeDsTiming", "afterMethod"],
         "card_strings": ["description", "messages"],
         "card_validation": [
             "description", "brands", "maxPanDigits", "maxHolderLength", "number", "detectBrand",
-            "expiry", "cvv", "holder", "visibleError", "luhn",
+            "expiry", "cvv", "holder", "visibleError", "luhn", "madaBins",
         ],
         // Certificate pinning (CONTRACT §16.15), asserted by CertificatePinningTests.
         "tls_pins": ["description", "hosts", "pins", "trustAnchors", "currentChain", "gccpayChain", "interceptedChain"],
@@ -147,8 +149,11 @@ enum Vectors {
         "wallet": [
             "description", "applePayMerchantIdentifiers", "googlePayMerchantIds", "availability", "amounts",
             "googlePayEnvironments", "googlePayRequests", "applePayRequests", "payRequests", "applePaySheet",
-            "buttonStyles",
+            "buttonStyles", "applePayNetworks",
         ],
+        // Design-system options (CONTRACT §18), asserted by DesignSystemVectorTests.
+        "corner_smoothing": ["description", "algorithm", "cases"],
+        "strings_override": ["description", "fields", "resolution", "payButton", "poweredBy"],
     ]
 
     /// Vector files that no code in this package implements yet. Their sections are pinned here

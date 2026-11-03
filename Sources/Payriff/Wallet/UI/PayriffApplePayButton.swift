@@ -229,7 +229,8 @@ public final class PayriffApplePayButton: UIView {
             clientSecret: clientSecret,
             anchor: self,
             presenter: presenter,
-            language: Payriff.configuration?.language ?? Payriff.services.deviceLanguage()
+            language: Payriff.defaultLanguage,
+            strings: Payriff.configuration?.strings ?? PayriffStrings()
         ) { outcome in
             self.paymentDidFinish(outcome)
         }

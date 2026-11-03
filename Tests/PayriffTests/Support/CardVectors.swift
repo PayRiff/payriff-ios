@@ -71,11 +71,47 @@ struct CardValidationVectors: Decodable, Sendable {
     let maxHolderLength: Int
     let number: [FieldCase]
     let detectBrand: [DetectBrandCase]
+    /// The BINs of mada (CONTRACT §19.2).
+    let madaBins: [String]
     let expiry: Expiry
     let cvv: [FieldCase]
     let holder: [FieldCase]
     let visibleError: [VisibleErrorCase]
     let luhn: [LuhnCase]
+}
+
+/// `card_next_action.json`'s revision-9 sections (CONTRACT §19.1).
+struct CardNextActionVectors: Decodable, Sendable {
+    struct MethodStepCase: Decodable, Sendable, CustomStringConvertible {
+        struct Steps: Decodable, Sendable {
+            let issuer: Bool
+            let server: Bool
+        }
+
+        let name: String
+        /// `clientRequest` as an object; `null` values stay `nil`.
+        let clientRequest: [String: String?]
+        let expect: Steps
+        var description: String { name }
+    }
+
+    struct Timing: Decodable, Sendable {
+        let methodLoadTimeoutSeconds: Double
+        let threeDsRequestTimeoutSeconds: Double
+        let threeDsRetries: Int
+        let waitIntervalSeconds: Double
+        let waitLimitSeconds: Double
+    }
+
+    struct AfterMethodCase: Decodable, Sendable, CustomStringConvertible {
+        let result: String
+        let then: String
+        var description: String { "\(result) → \(then)" }
+    }
+
+    let methodSteps: [MethodStepCase]
+    let threeDsTiming: Timing
+    let afterMethod: [AfterMethodCase]
 }
 
 struct CardFormatVectors: Decodable, Sendable {
@@ -210,6 +246,7 @@ enum CardVectors {
     static let crypto = decode("card_crypto", as: CardCryptoVectors.self)
     static let api = decode("card_api", as: CardAPIVectors.self)
     static let nextAction = decode("card_next_action", as: CaseFile<CardNextActionVector>.self)?.cases ?? []
+    static let nextActionSteps = decode("card_next_action", as: CardNextActionVectors.self)
     static let navigation = decode("card_3ds_navigation", as: CaseFile<ThreeDSNavigationVector>.self)?.cases ?? []
     static let strings: [String: [String: [String: String]]] = {
         struct File: Decodable { let messages: [String: [String: [String: String]]] }
@@ -232,6 +269,8 @@ enum CardVectors {
     static var keyCases: [CardAPIVectors.KeyCase] { api?.keys ?? [] }
     static var clientSecretCases: [CardAPIVectors.KeyCase] { api?.clientSecrets ?? [] }
     static var hostCases: [CardAPIVectors.HostCase] { api?.hosts.cases ?? [] }
+    static var methodStepCases: [CardNextActionVectors.MethodStepCase] { nextActionSteps?.methodSteps ?? [] }
+    static var afterMethodCases: [CardNextActionVectors.AfterMethodCase] { nextActionSteps?.afterMethod ?? [] }
 }
 
 extension PayriffCardFieldError {

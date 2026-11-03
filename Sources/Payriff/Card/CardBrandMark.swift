@@ -1,9 +1,11 @@
 import CoreGraphics
 import Foundation
 
-/// The card brand's mark in the number field (CONTRACT §16.4): a 36×24 white badge with
+/// The card brand's mark in the number field (CONTRACT §16.4, §19.2): a 36×24 white badge with
 /// a 1-point `#D1D1D6` border and 4-point corners holding the Visa wordmark or the Mastercard
-/// circles, 26 points wide and centred, or a neutral card outline while the brand is unknown.
+/// circles, 26 points wide and centred, or the mada drawing of Payriff.js, or a neutral card
+/// outline while the brand is unknown. The badge's border colour and corner smoothing can change
+/// (CONTRACT §18.2, §18.4).
 ///
 /// The geometry is free of UIKit, so `swift test` checks it on a Mac; ``CardBrandMarkView`` draws it.
 enum CardBrandMark {
@@ -26,6 +28,9 @@ enum CardBrandMark {
         static let mastercardLeft: UInt32 = 0xEB001B
         static let mastercardRight: UInt32 = 0xF79E1B
         static let mastercardOverlap: UInt32 = 0xFF5F00
+        static let madaBlue: UInt32 = 0x259BD6
+        static let madaGreen: UInt32 = 0x84B740
+        static let madaText: UInt32 = 0x1F2A44
     }
 
     // MARK: - Visa
@@ -96,6 +101,26 @@ enum CardBrandMark {
         path.addArc(center: CGPoint(x: right.midX, y: right.midY), radius: radius, startAngle: .pi - angle, endAngle: .pi + angle, clockwise: false)
         path.closeSubpath()
         return path
+    }
+
+    // MARK: - mada (CONTRACT §19.2)
+
+    /// The box of Payriff.js's mada drawing, placed at 1:1 in the middle of the badge, without the
+    /// drawing's own frame.
+    static let madaBox = CGSize(width: 32, height: 20)
+    /// The two bars in the box: blue, then green under it.
+    static let madaBlueBar = CGRect(x: 3, y: 7, width: 5, height: 2.5)
+    static let madaGreenBar = CGRect(x: 3, y: 10.5, width: 5, height: 2.5)
+    /// The word "mada" in the box: bold sans-serif, centred on ``madaTextCenterX``, on the baseline
+    /// ``madaTextBaseline``.
+    static let madaText = "mada"
+    static let madaFontSize: CGFloat = 8.5
+    static let madaTextCenterX: CGFloat = 19.5
+    static let madaTextBaseline: CGFloat = 13.5
+
+    /// Where the mada box starts in a badge of `size`: centred.
+    static func madaOrigin(in size: CGSize) -> CGPoint {
+        CGPoint(x: (size.width - madaBox.width) / 2, y: (size.height - madaBox.height) / 2)
     }
 
     // MARK: - Unknown brand

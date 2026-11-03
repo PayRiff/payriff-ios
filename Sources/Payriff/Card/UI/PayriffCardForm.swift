@@ -27,6 +27,11 @@ import UIKit
 /// the CVV cannot be copied, cut or dragged; the CVV is masked. While the app is inactive (app
 /// switcher, Control Center) an opaque cover hides the form, so snapshots show no card data.
 /// The form follows the system light and dark appearance and Dynamic Type.
+///
+/// The form follows the layout direction (CONTRACT §18.7): in a right-to-left layout, and always
+/// in Arabic, its rows are mirrored and its titles and errors start on the right, while the card
+/// number, the expiry and the CVC stay left to right. ``PayriffConfig/strings`` replaces any of its
+/// texts.
 @MainActor
 public final class PayriffCardForm: UIView {
     /// Whether the form has a cardholder-name field. `true` by default, as on Payriff's hosted
@@ -70,6 +75,22 @@ public final class PayriffCardForm: UIView {
     /// Whether the form dims itself and shows a spinner while a payment runs. ``PayriffPaymentView``
     /// turns it off: its Pay button shows the progress, and the form is only locked.
     var showsProcessingOverlay = true
+
+    /// The texts of the ``PayriffPaymentView`` the form is in (``PayriffPaymentView/strings``),
+    /// which win over ``PayriffConfig/strings`` (CONTRACT §18.6).
+    var viewStrings = PayriffStrings() {
+        didSet { if viewStrings != oldValue { applyLanguage() } }
+    }
+
+    /// The look of the ``PayriffPaymentView`` the form is in, which the form takes where its style
+    /// has none (CONTRACT §18.2, §18.4); `nil` for a form of its own.
+    var paymentViewLook: PaymentViewFormLook? {
+        didSet { if paymentViewLook != oldValue { applyStyle() } }
+    }
+
+    /// Whether the form forces a right-to-left layout because its language is Arabic
+    /// (CONTRACT §19.3).
+    private var forcesRightToLeft = false
 
     private var model: CardFormModel
     private var textFields: [PayriffCardField: CardTextField] = [:]
@@ -177,7 +198,24 @@ public final class PayriffCardForm: UIView {
 
     /// The form's effective language.
     var effectiveLanguage: PayriffLanguage {
-        language ?? Payriff.configuration?.language ?? Payriff.services.deviceLanguage()
+        language ?? Payriff.defaultLanguage
+    }
+
+    /// The form's texts (CONTRACT §18.6): the payment view's over the configuration's.
+    var effectiveStrings: PayriffStrings {
+        viewStrings.merged(over: Payriff.configuration?.strings ?? PayriffStrings())
+    }
+
+    /// The corner smoothing the form draws with (CONTRACT §18.2): its style's, else the payment
+    /// view's, else 0; clamped to 0…1.
+    var effectiveCornerSmoothing: CGFloat {
+        CornerSmoothing.clamped(style.cornerSmoothing ?? paymentViewLook?.cornerSmoothing ?? 0)
+    }
+
+    /// The border of the brand mark's badge (CONTRACT §18.4): the style's, else the payment view's
+    /// badge border colour, else `#D1D1D6`.
+    var effectiveBrandMarkBorderColor: UIColor {
+        style.brandMarkBorderColor ?? paymentViewLook?.badgeBorderColor ?? PayriffCardFormStyle.Defaults.brandMarkBorder
     }
 
     // MARK: - Layout
@@ -242,24 +280,38 @@ public final class PayriffCardForm: UIView {
                 stack.addArrangedSubview(columns)
             }
         }
+        updateLayoutDirection()
     }
 
     private func applyLanguage() {
-        model.strings = CardStrings(language: effectiveLanguage)
+        model.strings = CardStrings(language: effectiveLanguage, overrides: effectiveStrings)
+        updateLayoutDirection()
         applyTexts()
         for field in model.fields { render(field) }
+    }
+
+    /// Right to left in Arabic, whatever the host's layout direction (CONTRACT §19.3); otherwise
+    /// the host's direction, which the form follows by itself. New sections get it too.
+    private func updateLayoutDirection() {
+        let forces = effectiveLanguage.isRightToLeft
+        guard forces || forcesRightToLeft else { return }
+        forcesRightToLeft = forces
+        applyLayoutDirection(forces ? .forceRightToLeft : .unspecified)
+        setNeedsLayout()
     }
 
     private func applyStyle() {
         stack.spacing = style.sectionSpacing
         let font = CardFormSectionView.scaledFont(style.inputTextStyle.font, relativeTo: .body)
         for textField in textFields.values {
-            textField.font = font
-            textField.textColor = style.inputTextStyle.color ?? PayriffCardFormStyle.Defaults.input
+            textField.applyText(font: font, color: style.inputTextStyle.color ?? PayriffCardFormStyle.Defaults.input)
             // `nil` inherits the tint colour, the app's accent.
             textField.tintColor = style.focusedBorderColor
         }
-        for section in sectionViews { section.apply(style) }
+        let smoothing = effectiveCornerSmoothing
+        for section in sectionViews { section.apply(style, cornerSmoothing: smoothing) }
+        brandMark.borderColor = effectiveBrandMarkBorderColor
+        brandMark.cornerSmoothing = smoothing
         applyTexts()
         for field in model.fields { render(field) }
     }
@@ -269,10 +321,7 @@ public final class PayriffCardForm: UIView {
     private func applyTexts() {
         for (field, textField) in textFields {
             textField.accessibilityLabel = label(of: field)
-            textField.attributedPlaceholder = NSAttributedString(
-                string: model.strings.placeholder(field),
-                attributes: [.foregroundColor: style.placeholderColor]
-            )
+            textField.setPlaceholder(model.strings.placeholder(field), color: style.placeholderColor)
         }
         for section in sectionViews {
             switch section.section.title {
@@ -413,6 +462,15 @@ public final class PayriffCardForm: UIView {
         guard let field = textFields.first(where: { $0.value.isFirstResponder })?.key else { return nil }
         return sectionView(containing: field)
     }
+}
+
+/// What a form inside ``PayriffPaymentView`` takes from the view's style where its own style has
+/// nothing (CONTRACT §18.2, §18.4).
+struct PaymentViewFormLook: Equatable {
+    /// ``PayriffPaymentViewStyle/cornerSmoothing``, clamped.
+    var cornerSmoothing: CGFloat
+    /// ``PayriffPaymentViewStyle/badgeBorderColor``.
+    var badgeBorderColor: UIColor?
 }
 
 // MARK: - UITextFieldDelegate

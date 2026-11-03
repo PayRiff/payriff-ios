@@ -2,7 +2,7 @@
 
 Accept card payments with [Payriff](https://payriff.com) in your iOS app. Your server creates the order; the app shows `PayriffPaymentView` (UIKit) or `PayriffPaymentScreen` (SwiftUI), a ready-made payment screen that pays the order with your **publishable key** and the order's **`clientSecret`**. The SDK encrypts the card on the device, runs 3-D Secure in a native sheet, checks the order status and gives you a typed `PayriffResult`. For a screen of your own, use the card form (`PayriffCardForm`, `PayriffCardFormView`) and `Payriff.confirmCardPayment` that the payment view is built on.
 
-- A ready-made payment screen that looks like the card part of Payriff's hosted payment page (pay.payriff.com) by default and can be restyled: the card form with Visa and Mastercard marks, a Pay button with the amount, localized labels and errors.
+- A ready-made payment screen that looks like the card part of Payriff's hosted payment page (pay.payriff.com) by default and can be restyled: the card form with Visa, Mastercard and mada marks, a Pay button with the amount, labels and errors in Azerbaijani, English, Russian and Arabic (right to left), or your own texts.
 - Apple Pay with your own merchant ID: Apple's button above the card form, or on its own ([Apple Pay](#apple-pay)).
 - The card never reaches your code or logs; it leaves the device only encrypted (AES-256-GCM, the key wrapped with Payriff's pinned RSA key).
 - Pinned connections to Payriff's API, and card payments refused on jailbroken or hooked devices ([Security](#security)).
@@ -19,6 +19,7 @@ Accept card payments with [Payriff](https://payriff.com) in your iOS app. Your s
 - [The payment view](#the-payment-view)
   - [Page, bottom sheet or popup](#page-bottom-sheet-or-popup)
   - [Customise the payment view](#customise-the-payment-view)
+  - [Match your design system](#match-your-design-system)
 - [Build your own screen](#build-your-own-screen)
   - [Card form](#card-form)
   - [Customise the card form](#customise-the-card-form)
@@ -68,7 +69,7 @@ Or add it to `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/PayRiff/payriff-ios", exact: "1.0.0-rc.3"),
+    .package(url: "https://github.com/PayRiff/payriff-ios", exact: "1.0.0-rc.4"),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [
@@ -77,7 +78,7 @@ targets: [
 ]
 ```
 
-`1.0.0-rc.3` is the release candidate of 1.0.0. In Xcode choose the **Exact Version** rule with `1.0.0-rc.3`. After 1.0.0, use `from: "1.0.0"` (the **Up to Next Major Version** rule).
+`1.0.0-rc.4` is the release candidate of 1.0.0. In Xcode choose the **Exact Version** rule with `1.0.0-rc.4`. After 1.0.0, use `from: "1.0.0"` (the **Up to Next Major Version** rule).
 
 ### CocoaPods (coming soon)
 
@@ -318,8 +319,12 @@ let paymentView = PayriffPaymentView(orderId: order.orderId, clientSecret: order
 | `buttonTextStyle` | 16 pt semibold; a `nil` colour is white. The spinner shown while paying takes the same colour. |
 | `buttonHeight`, `buttonCornerRadius` | 44, 16 pt. The button grows with large Dynamic Type sizes. |
 | `payButtonLabel` | `nil`: "Pay" in the view's language. A text you set replaces that word in every language; the amount and the currency still follow it ("Pay now 1.02 AZN"), and it shows alone while the amount is unknown. |
+| `payButtonTitle` | `nil`. The whole text of the Pay button in every state and language; no amount or currency is added ([Match your design system](#match-your-design-system)). |
+| `buttonDisabledColor`, `buttonDisabledTextColor` | `nil`: a disabled Pay button is the enabled one at 50% opacity. With either set, it is drawn at full opacity in these colours. |
+| `cornerSmoothing` | `0`: the default corners. 0…1, as Figma's corner smoothing, for every rounded rectangle of the view and its form. |
 | `secondaryTextColor` | `#76787F`, in light and dark mode: the secure line and the footer |
 | `showBadges` | `true`: the Mastercard and Visa badges under the button |
+| `badgeBorderColor` | `nil`: `#ECEEF0`. The badges' frames, and the border of the brand mark in the number field unless `formStyle.brandMarkBorderColor` is set. |
 | `showSecureNote` | `true`: the lock and "Proceed securely by PCI DSS" |
 | `secureNoteText` | `nil`: "Proceed securely by PCI DSS" in the view's language. A text you set replaces it in every language. |
 | `showPoweredBy` | `true`: "Powered by" and the Payriff logo at the bottom; in dark mode the logo's wordmark is light (`#E1E4E8`) |
@@ -329,6 +334,34 @@ let paymentView = PayriffPaymentView(orderId: order.orderId, clientSecret: order
 | `showWalletDivider` | `true`: the divider under the Apple Pay button. It shows only with the button. |
 
 The spacing is fixed: 24 pt between the parts, 8 pt above the error line, 20 pt between the badges and the secure line, and at least 24 pt above the footer; with Apple Pay, 16 pt below its button and below the divider. The secure line and the footer are 12 pt. Every font of the view scales with Dynamic Type. Colours you set are used as they are, so pass dynamic colours (system colours or `UIColor(dynamicProvider:)`) to follow dark mode. For a layout the style cannot give, [build your own screen](#build-your-own-screen).
+
+### Match your design system
+
+These options are all optional; without them the view looks and behaves as above.
+
+```swift
+var style = PayriffPaymentViewStyle()
+style.payButtonTitle = "Pay with card"          // the whole text, no amount added
+style.cornerSmoothing = 0.6                     // iOS-like smoothed corners everywhere
+style.buttonDisabledColor = .systemGray5        // a disabled Pay button at full opacity
+style.buttonDisabledTextColor = .systemGray
+style.badgeBorderColor = .separator             // the badge frames and the brand mark's border
+
+let paymentView = PayriffPaymentView(orderId: order.orderId, clientSecret: order.clientSecret, style: style)
+paymentView.strings.pay = "Öde"                 // your texts (see below)
+paymentView.onPaymentStarted = { method in analytics.track("pay_tapped", method.rawValue) }
+paymentView.onOrderLoaded = { order in showSummary(order) }
+paymentView.onLoadFailed = { error in showRetry(error) }
+```
+
+- **`payButtonTitle`** replaces the button's whole text, also while the amount is unknown; the spinner still replaces it while paying. **The button then shows no amount, so show the customer the amount they will be charged yourself.** The Apple Pay sheet and the bank's 3-D Secure page still show the order's real amount and currency. It wins over `payButtonLabel` and `PayriffStrings.pay`.
+- **`cornerSmoothing`** (0…1) smooths the corners of the fields, the card box, the brand mark, the Pay button and the badges, as Figma's corner smoothing; `formStyle.cornerSmoothing` sets the form's own. 0, the default, keeps the corners as they are. Above 0 the SDK draws the shape itself, so any value works with any radius; Apple's Apple Pay button and the 3-D Secure sheet keep their own corners.
+- **Disabled colours:** with `buttonDisabledColor` or `buttonDisabledTextColor`, a disabled Pay button (order loading or not payable, form incomplete, paying) is drawn at full opacity in them; `buttonColor` and the title's colour stand in for the one you leave out.
+- **Borders:** the badge row draws its frames in code, 1 pt with 4 pt corners, in `badgeBorderColor`. `formStyle.brandMarkBorderColor` sets the border of the brand mark in the number field.
+- **Texts:** `PayriffStrings` replaces any text of the card form, the payment view and the 3-D Secure sheet. Set it on `PayriffConfig.strings` for every screen, or on `PayriffPaymentView.strings` (`PayriffPaymentScreen(strings:)`) for one view and the sheets it opens. The view's text wins, then the configuration's, then the built-in text in the view's language; a blank text counts as not set, any other is used as you give it. The style's texts (`payButtonTitle`, `payButtonLabel`, `secureNoteText`, `walletDividerText`, `holderLabel`, `cardLabel`) still win. `errorMessages` gives the text of the error lines by error code: the line under Pay and the 3-D Secure sheet's error screen. A line with a text of its own takes that text first, then the code's entry, then the built-in text: `deviceNotSupported` and `DEVICE_COMPROMISED`, `notPayable` and `ORDER_NOT_PAYABLE`, `pageLoadError` and `NETWORK_ERROR`. Any other error's line takes its code's entry, else the error's message. `PayriffError.message` in results stays English. Use it for languages the SDK does not have.
+- **Right to left:** the views follow your app's layout direction, and Arabic (`PayriffLanguage.ar`) always makes them right to left, the 3-D Secure sheet too. Rows mirror and the brand mark moves to the left; the card number, the expiry and the CVC always stay left to right.
+- **Events:** `onPaymentStarted(PayriffPaymentMethod)` once per attempt, when Pay is tapped with a complete form or the Apple Pay button is tapped, before anything is sent; `onOrderLoaded(PayriffClientOrder)` after every read of the order, also when it cannot be paid by card; `onLoadFailed(PayriffError)` when the view gets no order (a failed read, or `DEVICE_COMPROMISED`). They run on the main actor; results still go to `onResult`. In SwiftUI pass them to `PayriffPaymentScreen(…, onPaymentStarted:onOrderLoaded:onLoadFailed:)`.
+- **`Payriff.isSupported`** tells whether the device can run the SDK's payments. It is always `true` on iOS, because the package requires iOS 16; the other Payriff SDKs can return `false`.
 
 ## Build your own screen
 
@@ -381,14 +414,14 @@ A completion-handler variant, `confirmCardPayment(_:orderId:clientSecret:from:co
 ### Card form
 
 - **Fields:** card number, expiry, CVV and the cardholder name. The holder is shown by default, as on Payriff's hosted payment page; `PayriffCardForm(showsHolder: false)` hides it, and the name is then sent as `Unknown`.
-- **Brands:** Visa and Mastercard, with at most 16 digits: typing, pasting and AutoFill stop there. The number field shows the brand's mark as soon as the first digits identify it (Visa after `4`, Mastercard after `51`–`55` or `2221`–`2720`), and a neutral card outline before.
+- **Brands:** Visa, Mastercard and mada, with at most 16 digits: typing, pasting and AutoFill stop there. The number field shows the brand's mark as soon as the first digits identify it (Visa after `4`, Mastercard after `51`–`55` or `2221`–`2720`, mada once the whole 6- or 8-digit mada BIN is typed, so a co-badged card shows Visa or Mastercard until then), and a neutral card outline before.
 - **Validation:** Luhn check, an expiry that is not in the past and at most 20 years ahead, a 3-digit CVV, a holder of at most 50 characters. Definite errors show at once, incomplete fields after leaving them or tapping Pay, empty fields only after Pay.
 - **Holder:** always upper case (shown, validated and sent), like the name printed on the card, with the locale-independent mapping (`i` → `I`, also on an Azerbaijani or Turkish device).
 - **Behaviour:** focus moves number → expiry → CVV when a field becomes valid (`autoAdvance`). `onChange` reports validity, errors, the brand and `isComplete`, never the values. `clear()` and `focus(_:)` are available.
-- **Appearance:** by default the card form of Payriff's hosted payment page: **Card holder**, then one **Card information** box with the number on top and expiry | CVC below, one error line per section. Change it with `PayriffCardFormStyle` ([Customise the card form](#customise-the-card-form)). It follows light and dark mode, Dynamic Type and VoiceOver. Labels, placeholders and errors are in Azerbaijani, English or Russian (`form.language`, else `PayriffConfig.language`, else the device language).
+- **Appearance:** by default the card form of Payriff's hosted payment page: **Card holder**, then one **Card information** box with the number on top and expiry | CVC below, one error line per section. Change it with `PayriffCardFormStyle` ([Customise the card form](#customise-the-card-form)). It follows light and dark mode, Dynamic Type and VoiceOver. Labels, placeholders and errors are in Azerbaijani, English, Russian or Arabic (`form.language`, else `PayriffConfig.language`, else the device language), or your own texts (`PayriffConfig.strings`). In Arabic and in a right-to-left app the form is mirrored; the number, the expiry and the CVC stay left to right.
 - **Input security:** numeric keyboards; no autocorrection, suggestions or inline predictions; AutoFill for number, expiry and name only; a masked CVV; the number and CVV cannot be copied, cut or dragged; an opaque cover hides the form while the app is inactive. Values are cleared after every result except a non-fatal failure.
 
-While a payment runs, the form is locked and shows progress. 3-D Secure opens in Payriff's sheet (the 3DS method runs in hidden web views), and the status is polled every 2.5 s for up to 120 s. Closing the sheet asks for confirmation, then checks the status once: a final status maps as usual, anything else is `.pending(reason: .notFinal)`, because the card was already submitted.
+While a payment runs, the form is locked and shows progress. 3-D Secure opens in Payriff's sheet. The 3-D Secure Method runs in hidden web views first: the SDK waits up to 10 s for their pages, then asks Payriff once for the next step (up to 60 s, one retry after 1 s), and again every 2 s for up to 30 s while the bank is not ready. The status is polled every 2.5 s for up to 120 s. Closing the sheet asks for confirmation, then checks the status once: a final status maps as usual, anything else is `.pending(reason: .notFinal)`, because the card was already submitted.
 
 ### Customise the card form
 
@@ -421,6 +454,8 @@ PayriffCardFormView(form, style: style)                     // SwiftUI
 | `focusedBorderColor` | Payriff's brand colour `#4DBDC6`, also the caret's colour. `nil` uses the form's `tintColor`, your app's accent colour. |
 | `errorColor` | `#EC4D3D` (`#EC5545` in dark mode) |
 | `borderWidth`, `cornerRadius` | 1, 12 pt |
+| `cornerSmoothing` | `nil`: the payment view's `cornerSmoothing` inside it, otherwise 0 (the default corners). 0…1, as Figma's corner smoothing. |
+| `brandMarkBorderColor` | `nil`: `#D1D1D6`, or the payment view's `badgeBorderColor`. The border of the brand mark's white badge. |
 | `holderHeight`, `rowHeight` | 46, 40 pt, outlines included; the card box is 2 × 40 − 1 = 79 pt tall. Both grow with large Dynamic Type sizes. |
 | `horizontalPadding`, `labelSpacing`, `sectionSpacing` | 14, 10, 16 pt |
 | `layout` | `.grouped`; `.stacked` gives every field its own box, label and error line |
@@ -454,7 +489,7 @@ Payriff.configure(PayriffConfig(
 
 The merchant name defaults to the order's merchant name, then your app's display name. An invalid merchant identifier (it must start with `merchant.`) does not break the configuration: `configure` logs `Invalid Apple Pay configuration: …`, Apple Pay stays off and cards work as usual.
 
-**In the payment view** the Apple Pay button appears above the card form, with "Or pay by card" under it, once the view has read the order and all of these hold: `applePay` is set and valid, the device is not compromised, the order is `CREATED` or `PENDING` and lists `APPLE_PAY` (`CARD` is not needed), and the device can pay with Apple Pay (Visa or Mastercard). Otherwise the view looks exactly as without Apple Pay. The sheet shows the order's amount in its currency (`10.50 AZN`), and the country of your region (`AZ` or `SA`). While a payment runs, by card or with Apple Pay, the form is locked, Pay shows its spinner and the Apple Pay button is dimmed. The result goes to `onResult`. A customer who closes the Apple Pay sheet without paying gets the view back, and nothing is reported. If the order does not accept cards, the line under Pay says so while the Apple Pay button stays usable.
+**In the payment view** the Apple Pay button appears above the card form, with "Or pay by card" under it, once the view has read the order and all of these hold: `applePay` is set and valid, the device is not compromised, the order is `CREATED` or `PENDING` and lists `APPLE_PAY` (`CARD` is not needed), and the device can pay with Apple Pay (Visa or Mastercard, and mada in region `sa`). Otherwise the view looks exactly as without Apple Pay. The sheet shows the order's amount in its currency (`10.50 AZN`), and the country of your region (`AZ` or `SA`). While a payment runs, by card or with Apple Pay, the form is locked, Pay shows its spinner and the Apple Pay button is dimmed. The result goes to `onResult`. A customer who closes the Apple Pay sheet without paying gets the view back, and nothing is reported. If the order does not accept cards, the line under Pay says so while the Apple Pay button stays usable.
 
 **The button** is Apple's own `PKPaymentButton`; only Apple may draw the Apple Pay mark, so these are the options (`PayriffPaymentViewStyle.applePayButton`, or `style:` of the standalone button):
 
@@ -504,10 +539,11 @@ The standalone button reports a closed sheet as `.cancelled(payment, reason: .us
 | `publishableKey` | `String?` | `nil` | Your publishable key, `pr_pk_live_…`. Trimmed. A key with another prefix (a secret key is always refused) is `INVALID_CONFIG`. |
 | `environment` | `PayriffEnvironment` | `.production` | `.production` or `.sandbox`. In region `az`: `https://api.payriff.com` or `https://sb-api.payriff.com` (provisional until Payriff confirms the sandbox host). Region `sa` has no sandbox ([Regions](#regions)). |
 | `region` | `PayriffRegion` | `.az` | `.az` (Azerbaijan, `api.payriff.com`) or `.sa` (Saudi Arabia, GCC Pay, `api.gccpay.sa`). See [Regions](#regions). |
-| `language` | `PayriffLanguage?` | `nil` | `.az`, `.en` or `.ru` for the payment view, the card form and the 3-D Secure sheet. `nil` uses the device language (`az*` → AZ, `ru*` → RU, otherwise EN). |
+| `language` | `PayriffLanguage?` | `nil` | `.az`, `.en`, `.ru` or `.ar` for the payment view, the card form and the 3-D Secure sheet; Arabic is right to left. `nil` uses the device language (`az*` → AZ, `ru*` → RU, `ar*` → AR, `en*` → EN; any other language EN in region `az`, AR in region `sa`). |
 | `enableLogging` | `Bool` | `false` | Emit log entries (see [Logging](#logging)). |
 | `allowCompromisedDevices` | `Bool` | `false` | `true` lets card payments run on a jailbroken or hooked test device, and the SDK only logs a warning that names what it found. **Debug builds only:** in any other build, such as one for the App Store or TestFlight, the SDK ignores it and logs a warning, and a compromised device is refused as with `false` ([Security](#security)). |
 | `applePay` | `PayriffApplePayConfig?` | `nil` | Apple Pay with your merchant ID (`merchant.…`) and an optional merchant name; `nil` never offers Apple Pay ([Apple Pay](#apple-pay)). |
+| `strings` | `PayriffStrings` | none | Your texts for every screen of the SDK ([Match your design system](#match-your-design-system)). |
 
 The look is set on the view itself: `PayriffPaymentViewStyle` for the payment view, `PayriffCardFormStyle` for the card form. `print(config)`, `debugPrint(config)` and `dump(config)` show the publishable key only as `pr_pk_live_***(<length>)`, and Apple Pay as its merchant identifier, which is not secret. `config.apiBaseURL` (read-only) is the API base URL of the configuration's region and environment.
 
@@ -684,7 +720,7 @@ Debug builds also write the SDK log to `Documents/payriff-sdk.log` in the app's 
 | `DEVICE_COMPROMISED` on a test device | The device is jailbroken, a hooking tool such as Frida runs, or a debugger is attached to an App Store or TestFlight build. Turn on `enableLogging` to see which signal matched. For development, set `allowCompromisedDevices` and run a debug build ([Security](#security)). |
 | `DEVICE_COMPROMISED` although `allowCompromisedDevices` is on | The setting works only in debug builds. A Release build (App Store, TestFlight, ad hoc) ignores it and logs `allowCompromisedDevices is ignored outside debug builds`. Run the Debug configuration on the test device. |
 | The payment view's Pay button stays disabled | The order is still loading, cannot be paid by card or did not load (the line under the button says why), the form is not complete, or card payments are refused on this device ([Security](#security)). |
-| No Apple Pay button | `PayriffConfig.applePay` is not set or not valid (see the `Invalid Apple Pay configuration` warning), the order does not list `APPLE_PAY` or is not `CREATED`/`PENDING`, the device is compromised, or it has no Visa or Mastercard in Wallet. With `enableLogging`, the `Apple Pay offered: false (…)` line names the reason. |
+| No Apple Pay button | `PayriffConfig.applePay` is not set or not valid (see the `Invalid Apple Pay configuration` warning), the order does not list `APPLE_PAY` or is not `CREATED`/`PENDING`, the device is compromised, or it has no Visa or Mastercard (or, in region `sa`, mada) in Wallet. With `enableLogging`, the `Apple Pay offered: false (…)` line names the reason. |
 | `WALLET_FAILED`: "Apple Pay could not be shown…" | The app has no Apple Pay capability, or it has another merchant ID than `PayriffConfig.applePay`. |
 | Need more detail | Set `enableLogging: true` and read `PayriffLogger.onLog` or the Xcode console. |
 

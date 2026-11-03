@@ -6,13 +6,33 @@ import UIKit
 /// - AutoFill hints for the number, the expiry and the holder only;
 /// - the number allows paste but never copy, cut, share or drag; the CVV allows none of them and
 ///   is masked.
+///
+/// The number, the expiry and the CVC, with their placeholders, are always left to right and
+/// aligned left, also in a right-to-left layout (CONTRACT §18.7): their digits read as on the
+/// card. The holder follows the layout direction.
 @MainActor
 final class CardTextField: UITextField {
     let field: PayriffCardField
 
+    /// Whether the field is left to right in every layout direction: the number, the expiry and
+    /// the CVC.
+    var isAlwaysLeftToRight: Bool { field != .holder }
+
+    /// The paragraph of an always left-to-right field: left to right, aligned left.
+    static let leftToRightParagraph: NSParagraphStyle = {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.baseWritingDirection = .leftToRight
+        paragraph.alignment = .left
+        return paragraph
+    }()
+
     init(field: PayriffCardField) {
         self.field = field
         super.init(frame: .zero)
+        if isAlwaysLeftToRight {
+            semanticContentAttribute = .forceLeftToRight
+            textAlignment = .left
+        }
         autocorrectionType = .no
         spellCheckingType = .no
         smartQuotesType = .no
@@ -56,6 +76,24 @@ final class CardTextField: UITextField {
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) is not supported")
+    }
+
+    /// The font and colour of what the customer types; an always left-to-right field keeps its
+    /// left-to-right paragraph.
+    func applyText(font: UIFont, color: UIColor) {
+        self.font = font
+        textColor = color
+        if isAlwaysLeftToRight {
+            textAlignment = .left
+            defaultTextAttributes[.paragraphStyle] = Self.leftToRightParagraph
+        }
+    }
+
+    /// The placeholder in `color`; left to right for an always left-to-right field.
+    func setPlaceholder(_ text: String, color: UIColor) {
+        var attributes: [NSAttributedString.Key: Any] = [.foregroundColor: color]
+        if isAlwaysLeftToRight { attributes[.paragraphStyle] = Self.leftToRightParagraph }
+        attributedPlaceholder = NSAttributedString(string: text, attributes: attributes)
     }
 
     /// UIKit's description of a text field includes its text (`text = '…'`); this one never does,
@@ -105,16 +143,17 @@ final class CardTextField: UITextField {
     }
 }
 
-/// The brand of the number field as its mark (CONTRACT §16.4, geometry in
-/// ``CardBrandMark``): the Visa wordmark or the Mastercard circles on a 36×24 white badge, or a
-/// neutral card outline while the brand is unknown. A change cross-fades in 150 ms. VoiceOver
-/// reads "Visa" or "Mastercard"; the outline is not read.
+/// The brand of the number field as its mark (CONTRACT §16.4, §19.2, geometry in
+/// ``CardBrandMark``): the Visa wordmark, the Mastercard circles or the mada drawing on a 36×24
+/// white badge, or a neutral card outline while the brand is unknown. A change cross-fades in
+/// 150 ms. VoiceOver reads "Visa", "Mastercard" or "mada"; the outline is not read.
 @MainActor
 final class CardBrandMarkView: UIView {
     /// What the view shows.
     enum Mark: CaseIterable {
         case visa
         case mastercard
+        case mada
         /// The neutral card outline of an unknown brand.
         case outline
 
@@ -122,9 +161,20 @@ final class CardBrandMarkView: UIView {
             switch brand {
             case .visa: self = .visa
             case .mastercard: self = .mastercard
+            case .mada: self = .mada
             case nil: self = .outline
             }
         }
+    }
+
+    /// The border of the badge (CONTRACT §18.4): `#D1D1D6` unless the style sets another.
+    var borderColor: UIColor = PayriffCardFormStyle.Defaults.brandMarkBorder {
+        didSet { if borderColor != oldValue { redrawBadges() } }
+    }
+
+    /// The badge's corner smoothing (CONTRACT §18.2), 0…1.
+    var cornerSmoothing: CGFloat = 0 {
+        didSet { if cornerSmoothing != oldValue { redrawBadges() } }
     }
 
     var brand: PayriffCardBrand? {
@@ -175,7 +225,16 @@ final class CardBrandMarkView: UIView {
         switch brand {
         case .visa: return "Visa"
         case .mastercard: return "Mastercard"
+        case .mada: return "mada"
         case nil: return nil
+        }
+    }
+
+    /// Draws every badge again with the current border colour and smoothing.
+    private func redrawBadges() {
+        for view in markViews.values {
+            view.borderColor = borderColor
+            view.cornerSmoothing = cornerSmoothing
         }
     }
 
@@ -206,6 +265,15 @@ final class CardBrandMarkView: UIView {
 @MainActor
 private final class CardBrandMarkLayerView: UIView {
     let mark: CardBrandMarkView.Mark
+
+    /// The badge's border colour and corner smoothing.
+    var borderColor: UIColor = PayriffCardFormStyle.Defaults.brandMarkBorder {
+        didSet { setNeedsDisplay() }
+    }
+
+    var cornerSmoothing: CGFloat = 0 {
+        didSet { setNeedsDisplay() }
+    }
 
     /// The Visa wordmark in its 24-unit box, parsed once.
     private static let visaWordmark = CardBrandMark.visaWordmark()
@@ -251,6 +319,9 @@ private final class CardBrandMarkLayerView: UIView {
             context.addPath(CardBrandMark.mastercardOverlap(in: size))
             context.setFillColor(UIColor(rgb: CardBrandMark.Color.mastercardOverlap).cgColor)
             context.fillPath()
+        case .mada:
+            drawBadge(in: context, size: size)
+            drawMada(in: context, size: size)
         case .outline:
             // The placeholder grey of the light or dark appearance; UIKit calls `draw(_:)` again
             // when the appearance changes.
@@ -267,18 +338,39 @@ private final class CardBrandMarkLayerView: UIView {
         }
     }
 
-    /// The white badge with its 1-point border inside the edge; white in dark mode too.
+    /// The white badge with its 1-point border inside the edge; white in dark mode too. Its corners
+    /// have the form's smoothing (CONTRACT §18.2); the border is stroked along the outline inset by
+    /// half its width.
     private func drawBadge(in context: CGContext, size: CGSize) {
         let radius = CardBrandMark.cornerRadius
-        context.addPath(CGPath(roundedRect: CGRect(origin: .zero, size: size), cornerWidth: radius, cornerHeight: radius, transform: nil))
+        let badge = CGRect(origin: .zero, size: size)
+        context.addPath(CornerSmoothing.path(in: badge, radius: radius, smoothing: cornerSmoothing))
         context.setFillColor(UIColor(rgb: CardBrandMark.Color.badge).cgColor)
         context.fillPath()
-        let inset = CardBrandMark.borderWidth / 2
-        let border = CGRect(origin: .zero, size: size).insetBy(dx: inset, dy: inset)
-        context.addPath(CGPath(roundedRect: border, cornerWidth: radius - inset, cornerHeight: radius - inset, transform: nil))
-        context.setStrokeColor(UIColor(rgb: CardBrandMark.Color.border).cgColor)
+        context.addPath(CornerSmoothing.borderPath(in: badge, radius: radius, smoothing: cornerSmoothing, lineWidth: CardBrandMark.borderWidth))
+        context.setStrokeColor(borderColor.resolvedColor(with: traitCollection).cgColor)
         context.setLineWidth(CardBrandMark.borderWidth)
         context.strokePath()
+    }
+
+    /// Payriff.js's mada drawing at 1:1 in the middle of the badge (CONTRACT §19.2): the blue and
+    /// the green bar, then "mada" in bold, centred on its x and on its baseline.
+    private func drawMada(in context: CGContext, size: CGSize) {
+        let origin = CardBrandMark.madaOrigin(in: size)
+        context.saveGState()
+        context.translateBy(x: origin.x, y: origin.y)
+        context.setFillColor(UIColor(rgb: CardBrandMark.Color.madaBlue).cgColor)
+        context.fill(CardBrandMark.madaBlueBar)
+        context.setFillColor(UIColor(rgb: CardBrandMark.Color.madaGreen).cgColor)
+        context.fill(CardBrandMark.madaGreenBar)
+        let font = UIFont.systemFont(ofSize: CardBrandMark.madaFontSize, weight: .bold)
+        let text = NSAttributedString(string: CardBrandMark.madaText, attributes: [
+            .font: font,
+            .foregroundColor: UIColor(rgb: CardBrandMark.Color.madaText),
+        ])
+        let width = text.size().width
+        text.draw(at: CGPoint(x: CardBrandMark.madaTextCenterX - width / 2, y: CardBrandMark.madaTextBaseline - font.ascender))
+        context.restoreGState()
     }
 }
 #endif

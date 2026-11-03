@@ -31,7 +31,7 @@ public enum PayriffRegion: String, Sendable, Hashable, Codable, CaseIterable {
 ///
 /// The textual representations (`description`, `debugDescription` and the mirror used by
 /// `dump`) show the publishable key only as its `pr_pk_live_` prefix and length, and Apple Pay as
-/// its merchant identifier, which is not secret.
+/// its merchant identifier, which is not secret. They leave out ``strings``.
 public struct PayriffConfig: Sendable {
     /// The publishable key (`pr_pk_live_…`) of your Payriff application (CONTRACT §16.2).
     ///
@@ -57,8 +57,15 @@ public struct PayriffConfig: Sendable {
     public var region: PayriffRegion
 
     /// The default language of the card form and the 3-D Secure sheet. `nil` uses the device
-    /// language. ``PayriffCardForm/language`` takes precedence.
+    /// language, which falls back to English, or to Arabic in region ``PayriffRegion/sa``.
+    /// ``PayriffCardForm/language`` takes precedence.
     public var language: PayriffLanguage?
+
+    /// Your texts for every screen of the SDK (CONTRACT §18.6): the card form, the payment view
+    /// and the 3-D Secure sheet, also the one ``Payriff/confirmCardPayment(_:orderId:clientSecret:from:)``
+    /// opens. A text you leave out keeps the built-in one in the effective language;
+    /// ``PayriffPaymentView/strings`` wins over these for one view. Defaults to no texts.
+    public var strings: PayriffStrings
 
     /// Enables SDK logging (see ``PayriffLogger``). Defaults to `false`.
     public var enableLogging: Bool
@@ -110,6 +117,7 @@ public struct PayriffConfig: Sendable {
     ///   - allowCompromisedDevices: Whether card payments run on a jailbroken or hooked device;
     ///     ignored outside debug builds. Defaults to `false`.
     ///   - applePay: Apple Pay with your merchant ID, or `nil` (the default) for no Apple Pay.
+    ///   - strings: Your texts for every screen of the SDK. Defaults to none: the built-in texts.
     public init(
         publishableKey: String? = nil,
         environment: PayriffEnvironment = .production,
@@ -117,7 +125,8 @@ public struct PayriffConfig: Sendable {
         language: PayriffLanguage? = nil,
         enableLogging: Bool = false,
         allowCompromisedDevices: Bool = false,
-        applePay: PayriffApplePayConfig? = nil
+        applePay: PayriffApplePayConfig? = nil,
+        strings: PayriffStrings = PayriffStrings()
     ) {
         self.publishableKey = publishableKey
         self.environment = environment
@@ -126,6 +135,7 @@ public struct PayriffConfig: Sendable {
         self.enableLogging = enableLogging
         self.allowCompromisedDevices = allowCompromisedDevices
         self.applePay = applePay
+        self.strings = strings
     }
 }
 

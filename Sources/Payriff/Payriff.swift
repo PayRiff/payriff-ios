@@ -19,7 +19,12 @@ import Foundation
 @MainActor
 public enum Payriff {
     /// The SDK version.
-    public static let version = "1.0.0-rc.3"
+    public static let version = "1.0.0-rc.4"
+
+    /// Whether this device can run the SDK's payments (CONTRACT §18.8), so your app can offer
+    /// another way to pay where it cannot. Always `true` on iOS: the package requires iOS 16, and
+    /// everything the SDK uses is there.
+    nonisolated public static let isSupported = true
 
     /// The configuration set by ``configure(_:)``.
     static private(set) var configuration: PayriffConfig?
@@ -33,7 +38,8 @@ public enum Payriff {
         /// a test transport replaces it whole.
         var transport: any PayriffHTTPTransport
         var clock: any PaymentClock
-        var deviceLanguage: @Sendable () -> PayriffLanguage
+        /// The device language with the fallback of a region (CONTRACT §3.1, §19.3).
+        var deviceLanguage: @Sendable (PayriffRegion) -> PayriffLanguage
         /// The app identity sent as `X-Client-App-Id` (CONTRACT §16.2): the bundle id, or `nil`
         /// to omit the header.
         var clientAppId: @Sendable () -> String?
@@ -54,7 +60,7 @@ public enum Payriff {
         static let live = Services(
             transport: URLSessionTransport.shared,
             clock: SystemPaymentClock(),
-            deviceLanguage: { PayriffLanguage.device },
+            deviceLanguage: { PayriffLanguage.device(region: $0) },
             clientAppId: { ClientAppID.current },
             isDebugBuild: compiledForDebug,
             deviceSignals: { DeviceIntegrity.shared.signals() },
@@ -104,6 +110,13 @@ public enum Payriff {
         if config.allowCompromisedDevices, !services.isDebugBuild {
             Log.warning(DeviceIntegrityPolicy.ignoredOptOutWarning)
         }
+    }
+
+    /// The language of the SDK's screens without one of their own: ``PayriffConfig/language``,
+    /// else the device language, which falls back to Arabic in region ``PayriffRegion/sa``
+    /// (CONTRACT §3.1, §19.3).
+    static var defaultLanguage: PayriffLanguage {
+        configuration?.language ?? services.deviceLanguage(configuration?.region ?? .az)
     }
 
     /// The configuration set by ``configure(_:)``, or `NOT_CONFIGURED` when `configure` was

@@ -8,12 +8,13 @@ extension Payriff {
     /// on a device that passed the integrity check.
     static func applePayOffer(for order: PayriffClientOrder) -> ApplePayOffer {
         let config = configuration
+        let region = config?.region ?? .az
         return ApplePayOffer.decide(
             config: config?.applePay,
-            region: config?.region ?? .az,
+            region: region,
             isDeviceTrusted: true,
             order: order,
-            canMakePayments: { services.applePay.canMakePayments() },
+            canMakePayments: { services.applePay.canMakePayments(region: region) },
             appName: { services.appName() }
         )
     }
@@ -21,7 +22,7 @@ extension Payriff {
     /// Starts an Apple Pay payment from a tap (CONTRACT §17.6): one payment at a time, the device
     /// integrity check, the configuration and the order's credentials, then the Apple Pay sheet
     /// with `request`. The token is paid like a card (``CardPaymentFlow``), and 3-D Secure opens in
-    /// the SDK's sheet from `anchor`'s window, or from `presenter`.
+    /// the SDK's sheet from `anchor`'s window, or from `presenter`, in `language` with `strings`.
     ///
     /// `completion` runs exactly once on the main actor, after the sheet is gone. Early failures
     /// are delivered asynchronously, so `completion` never runs inside this call.
@@ -33,6 +34,7 @@ extension Payriff {
         anchor: UIView?,
         presenter: UIViewController?,
         language: PayriffLanguage,
+        strings: PayriffStrings,
         opener: (any ExternalURLOpening)? = nil,
         completion: @escaping @MainActor (ApplePayPayment.Outcome) -> Void
     ) -> ApplePayPayment? {
@@ -55,7 +57,7 @@ extension Payriff {
         case .failure(let error): return fail(error)
         case .success(let value): context = value
         }
-        let ui = CardFlowPresenter(anchor: anchor, presenter: presenter, language: language, opener: opener ?? ApplicationURLOpener())
+        let ui = CardFlowPresenter(anchor: anchor, presenter: presenter, language: language, strings: strings, opener: opener ?? ApplicationURLOpener())
         let clock = services.clock
         let payment = ApplePayPayment(
             orderId: context.orderId,

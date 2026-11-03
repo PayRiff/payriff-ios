@@ -74,8 +74,17 @@ protocol ApplePayPlatform: Sendable {
     /// `PKPaymentAuthorizationController.canMakePayments(usingNetworks: [.visa, .masterCard],
     /// capabilities: .threeDSecure)`.
     func canMakePayments() -> Bool
+    /// The same with the networks of `region` (CONTRACT §19.4): mada too in region `sa`.
+    func canMakePayments(region: PayriffRegion) -> Bool
     /// A new sheet for one payment.
     @MainActor func makeSheet() -> any ApplePaySheet
+}
+
+extension ApplePayPlatform {
+    /// A platform without networks of its own per region: ``canMakePayments()``.
+    func canMakePayments(region: PayriffRegion) -> Bool {
+        canMakePayments()
+    }
 }
 
 /// One Apple Pay payment (CONTRACT §17.6): the Apple Pay sheet, then the payment of its token with

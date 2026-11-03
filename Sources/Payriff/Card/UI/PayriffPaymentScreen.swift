@@ -28,8 +28,11 @@ import UIKit
 ///
 /// For a sheet as tall as the screen's content, see ``onFittingHeightChange(_:)``.
 ///
-/// A new `orderId` or `clientSecret` makes the screen read the new order; a new `style` or
-/// `language` applies at once and keeps what the customer typed.
+/// A new `orderId` or `clientSecret` makes the screen read the new order; a new `style`,
+/// `language` or `strings` applies at once and keeps what the customer typed. `onPaymentStarted`,
+/// `onOrderLoaded` and `onLoadFailed` tell your app what the screen does (CONTRACT §18.5), as
+/// ``PayriffPaymentView/onPaymentStarted``, ``PayriffPaymentView/onOrderLoaded`` and
+/// ``PayriffPaymentView/onLoadFailed`` do.
 @available(iOSApplicationExtension, unavailable)
 @MainActor
 public struct PayriffPaymentScreen: View {
@@ -37,6 +40,10 @@ public struct PayriffPaymentScreen: View {
     let clientSecret: String
     let language: PayriffLanguage?
     let style: PayriffPaymentViewStyle
+    let strings: PayriffStrings
+    let onPaymentStarted: (@MainActor (PayriffPaymentMethod) -> Void)?
+    let onOrderLoaded: (@MainActor (PayriffClientOrder) -> Void)?
+    let onLoadFailed: (@MainActor (PayriffError) -> Void)?
     let onResult: @MainActor (PayriffResult) -> Void
     /// The action of ``onFittingHeightChange(_:)``.
     private(set) var fittingHeightAction: (@MainActor (CGFloat) -> Void)?
@@ -48,6 +55,13 @@ public struct PayriffPaymentScreen: View {
     ///   - clientSecret: The order's client secret (`pr_cs_…`).
     ///   - language: The language of the screen, or `nil` for the configured or device language.
     ///   - style: The look. Defaults to the card part of Payriff's hosted payment page.
+    ///   - strings: Your texts for the screen and the sheets it opens
+    ///     (``PayriffPaymentView/strings``). Defaults to none: the built-in texts.
+    ///   - onPaymentStarted: Called once per payment attempt when it starts, before anything is
+    ///     sent or the Apple Pay sheet opens.
+    ///   - onOrderLoaded: Called with the order after every successful read of it.
+    ///   - onLoadFailed: Called when the screen gets no order: a failed read of the order, or
+    ///     `DEVICE_COMPROMISED`.
     ///   - onResult: Called with each payment's result, and once with a fatal error
     ///     (``PayriffError/isFatal``) or with `DEVICE_COMPROMISED`. The result drives your UI
     ///     only: fulfil the order after your server confirms it.
@@ -56,12 +70,20 @@ public struct PayriffPaymentScreen: View {
         clientSecret: String,
         language: PayriffLanguage? = nil,
         style: PayriffPaymentViewStyle = PayriffPaymentViewStyle(),
+        strings: PayriffStrings = PayriffStrings(),
+        onPaymentStarted: (@MainActor (PayriffPaymentMethod) -> Void)? = nil,
+        onOrderLoaded: (@MainActor (PayriffClientOrder) -> Void)? = nil,
+        onLoadFailed: (@MainActor (PayriffError) -> Void)? = nil,
         onResult: @escaping @MainActor (PayriffResult) -> Void
     ) {
         self.orderId = orderId
         self.clientSecret = clientSecret
         self.language = language
         self.style = style
+        self.strings = strings
+        self.onPaymentStarted = onPaymentStarted
+        self.onOrderLoaded = onOrderLoaded
+        self.onLoadFailed = onLoadFailed
         self.onResult = onResult
     }
 
@@ -102,14 +124,22 @@ public struct PayriffPaymentScreen: View {
 
     /// A payment view for this screen.
     func makeView() -> PayriffPaymentView {
-        PayriffPaymentView(orderId: orderId, clientSecret: clientSecret, language: language, style: style, onResult: onResult)
+        let view = PayriffPaymentView(orderId: orderId, clientSecret: clientSecret, language: language, style: style, strings: strings, onResult: onResult)
+        view.onPaymentStarted = onPaymentStarted
+        view.onOrderLoaded = onOrderLoaded
+        view.onLoadFailed = onLoadFailed
+        return view
     }
 
-    /// Gives `view` this screen's order, language, style, result handler and fitting height action.
+    /// Gives `view` this screen's order, language, style, texts, handlers and fitting height action.
     func configure(_ view: PayriffPaymentView) {
         view.setOrder(orderId: orderId, clientSecret: clientSecret)
         view.language = language
         view.style = style
+        view.strings = strings
+        view.onPaymentStarted = onPaymentStarted
+        view.onOrderLoaded = onOrderLoaded
+        view.onLoadFailed = onLoadFailed
         view.onResult = onResult
         view.onFittingHeightChange = fittingHeightAction
     }

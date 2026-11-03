@@ -41,7 +41,7 @@ struct CardVectorTests {
         let apiRaw = try #require(try JSONSerialization.jsonObject(with: Vectors.data("card_api")) as? [String: Any])
         let hostCount = ((apiRaw["hosts"] as? [String: Any])?["cases"] as? [Any])?.count
         #expect(hostCount == CardVectors.hostCases.count && !CardVectors.hostCases.isEmpty, "card_api.json hosts")
-        #expect(CardVectors.strings.keys.sorted() == ["az", "en", "ru"])
+        #expect(CardVectors.strings.keys.sorted() == ["ar", "az", "en", "ru"])
     }
 
     // MARK: card_validation.json
@@ -156,10 +156,10 @@ struct CardVectorTests {
 
     // MARK: card_strings.json
 
-    @Test("card_strings.json: labels, placeholders, the card-information title, the payment view's texts and every error text in az/en/ru, nothing more")
+    @Test("card_strings.json: labels, placeholders, the card-information title, the payment view's texts and every error text in az/en/ru/ar, nothing more")
     func strings() throws {
         let messages = CardVectors.strings
-        #expect(messages.keys.sorted() == ["az", "en", "ru"])
+        #expect(messages.keys.sorted() == ["ar", "az", "en", "ru"])
         for (code, table) in messages {
             let language = try #require(PayriffLanguage(rawValue: code.uppercased()))
             let strings = CardStrings(language: language)
@@ -188,11 +188,11 @@ struct CardVectorTests {
             #expect(CardStrings.viewTexts[language]?.count == CardStrings.ViewText.allCases.count, "\(code): every view text")
             #expect(Set(table.keys) == Set(PayriffCardField.allCases.map(\.rawValue) + ["placeholder", "label", "group", "view"]))
         }
-        #expect(Set(CardStrings.messages.keys) == [.az, .en, .ru])
-        #expect(Set(CardStrings.placeholders.keys) == [.az, .en, .ru])
-        #expect(Set(CardStrings.labels.keys) == [.az, .en, .ru])
-        #expect(Set(CardStrings.cardInformationTitles.keys) == [.az, .en, .ru])
-        #expect(Set(CardStrings.viewTexts.keys) == [.az, .en, .ru])
+        #expect(Set(CardStrings.messages.keys) == [.az, .en, .ru, .ar])
+        #expect(Set(CardStrings.placeholders.keys) == [.az, .en, .ru, .ar])
+        #expect(Set(CardStrings.labels.keys) == [.az, .en, .ru, .ar])
+        #expect(Set(CardStrings.cardInformationTitles.keys) == [.az, .en, .ru, .ar])
+        #expect(Set(CardStrings.viewTexts.keys) == [.az, .en, .ru, .ar])
     }
 
     // MARK: card_crypto.json
@@ -505,7 +505,8 @@ struct CardVectorTests {
             #expect(request.timeoutInterval == 30)
         } else {
             #expect(request.httpBody == nil)
-            #expect(request.timeoutInterval == 15)
+            // CONTRACT §19.1: /three-ds waits up to 60 s for the bank's answer; every other GET 15 s.
+            #expect(request.timeoutInterval == (vector.name == "GET three-ds" ? 60 : 15))
             #expect(request.value(forHTTPHeaderField: "x-secret-key") == nil)
         }
     }

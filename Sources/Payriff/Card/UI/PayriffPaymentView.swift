@@ -44,10 +44,13 @@ import UIKit
 /// To make a sheet as tall as the view, return ``fittingHeight(forWidth:)`` from a custom detent
 /// and invalidate the detents in ``onFittingHeightChange``.
 ///
-/// ``PayriffPaymentViewStyle`` changes the colours and sizes and hides the badges, the secure line,
-/// the footer or the form's labels. ``PayriffCardForm`` and
-/// ``Payriff/confirmCardPayment(_:orderId:clientSecret:from:)`` remain available to build your own
-/// screen.
+/// ``PayriffPaymentViewStyle`` changes the colours, sizes and corner smoothing and hides the badges,
+/// the secure line, the footer or the form's labels; ``strings`` replaces any text. ``onPaymentStarted``,
+/// ``onOrderLoaded`` and ``onLoadFailed`` tell your app what the view does (CONTRACT §18.5). The view
+/// follows the layout direction (CONTRACT §18.7, §19.3): it is mirrored in a right-to-left layout
+/// and always in Arabic, while the card number, the expiry and the CVC stay left to right.
+/// ``PayriffCardForm`` and ``Payriff/confirmCardPayment(_:orderId:clientSecret:from:)`` remain
+/// available to build your own screen.
 @available(iOSApplicationExtension, unavailable)
 @MainActor
 public final class PayriffPaymentView: UIView {
@@ -74,11 +77,36 @@ public final class PayriffPaymentView: UIView {
         }
     }
 
+    /// Your texts for this view, its card form and the sheets it opens (CONTRACT §18.6). They win
+    /// over ``PayriffConfig/strings``; a text set in neither keeps the built-in one in the view's
+    /// language. New texts apply at once.
+    public var strings: PayriffStrings {
+        didSet {
+            guard strings != oldValue else { return }
+            form.viewStrings = strings
+            applyTexts()
+        }
+    }
+
     /// Called on the main actor with the result of each payment attempt, and once with a fatal
     /// error that ends the order (``PayriffError/isFatal``), for example an expired client secret,
     /// or with `DEVICE_COMPROMISED` on a compromised device.
     /// The result drives your UI only: fulfil the order after your server confirms it.
     public var onResult: (@MainActor (PayriffResult) -> Void)?
+
+    /// Called on the main actor once per payment attempt, when it starts (CONTRACT §18.5): for a
+    /// card, when Pay is tapped with a complete form, before anything is sent; for Apple Pay, when
+    /// its button is tapped, before its sheet opens. The attempt's result goes to ``onResult``.
+    public var onPaymentStarted: (@MainActor (PayriffPaymentMethod) -> Void)?
+
+    /// Called on the main actor with the order after every successful read of the order, also
+    /// when the order cannot be paid by card (CONTRACT §18.5).
+    public var onOrderLoaded: (@MainActor (PayriffClientOrder) -> Void)?
+
+    /// Called on the main actor when the view gets no order (CONTRACT §18.5): with the error of a
+    /// failed read of the order, or with `DEVICE_COMPROMISED` on a compromised device, where the
+    /// view does not read the order. A fatal error also goes to ``onResult``, once, right after.
+    public var onLoadFailed: (@MainActor (PayriffError) -> Void)?
 
     /// The view controller that presents the 3-D Secure sheet. `nil`, the default, uses the
     /// top-most view controller of the view's window.
@@ -109,6 +137,8 @@ public final class PayriffPaymentView: UIView {
     /// The Mastercard and Visa badges, centred.
     let badgesView = UIView()
     let badgesRow = UIStackView()
+    /// The badges, in ``PaymentViewAsset/badges`` order; each draws its frame (CONTRACT §18.4).
+    private(set) var badgeViews: [PaymentViewBadgeView] = []
     /// The lock and "Proceed securely by PCI DSS", centred.
     let secureView = UIView()
     let lockView = PaymentViewLockView()
@@ -135,12 +165,18 @@ public final class PayriffPaymentView: UIView {
     /// The order whose Apple Pay decision was logged; it is logged once per order (CONTRACT §17.3).
     private var loggedApplePayOrderId: String?
 
+    /// Whether the view forces a right-to-left layout because its language is Arabic
+    /// (CONTRACT §19.3).
+    private var forcesRightToLeft = false
+
+    // Left and right, not leading and trailing: the padding (`UIEdgeInsets`) and the safe area are
+    // absolute, so they stay on their sides in a right-to-left layout (CONTRACT §18.7).
     private var stackTop: NSLayoutConstraint!
-    private var stackLeading: NSLayoutConstraint!
-    private var stackTrailing: NSLayoutConstraint!
+    private var stackLeft: NSLayoutConstraint!
+    private var stackRight: NSLayoutConstraint!
     private var stackBottom: NSLayoutConstraint!
-    private var footerLeading: NSLayoutConstraint!
-    private var footerTrailing: NSLayoutConstraint!
+    private var footerLeft: NSLayoutConstraint!
+    private var footerRight: NSLayoutConstraint!
     private var footerTop: NSLayoutConstraint!
     private var footerBottom: NSLayoutConstraint!
     private var minimumHeight: NSLayoutConstraint!
@@ -172,6 +208,7 @@ public final class PayriffPaymentView: UIView {
     ///   - clientSecret: The order's client secret (`pr_cs_…`).
     ///   - language: The language of the view, or `nil` for the configured or device language.
     ///   - style: The look. Defaults to the card part of Payriff's hosted payment page.
+    ///   - strings: Your texts; see ``strings``. Defaults to none: the built-in texts.
     ///   - onResult: Called with each payment's result, and once with a fatal error; see
     ///     ``onResult``.
     public init(
@@ -179,18 +216,21 @@ public final class PayriffPaymentView: UIView {
         clientSecret: String,
         language: PayriffLanguage? = nil,
         style: PayriffPaymentViewStyle = PayriffPaymentViewStyle(),
+        strings: PayriffStrings = PayriffStrings(),
         onResult: (@MainActor (PayriffResult) -> Void)? = nil
     ) {
         self.orderId = orderId
         self.clientSecret = clientSecret
         self.language = language
         self.style = style
+        self.strings = strings
         self.onResult = onResult
         form = PayriffCardForm(showsHolder: true, language: language, style: style.formStyle)
         state = PaymentViewState(strings: CardStrings(language: language ?? .en))
         super.init(frame: .zero)
         // The Pay button shows the progress; the form is only locked.
         form.showsProcessingOverlay = false
+        form.viewStrings = strings
         buildViews()
         applyStyle()
         if #available(iOS 17.0, *) {
@@ -228,7 +268,8 @@ public final class PayriffPaymentView: UIView {
         badgesRow.alignment = .center
         badgesRow.spacing = Self.badgeSpacing
         badgesRow.translatesAutoresizingMaskIntoConstraints = false
-        for asset in PaymentViewAsset.badges { badgesRow.addArrangedSubview(Self.imageView(asset)) }
+        badgeViews = PaymentViewAsset.badges.map(PaymentViewBadgeView.init(asset:))
+        for badge in badgeViews { badgesRow.addArrangedSubview(badge) }
         badgesView.addSubview(badgesRow)
 
         secureLabel.numberOfLines = 0
@@ -265,11 +306,11 @@ public final class PayriffPaymentView: UIView {
         let frame = scrollView.frameLayoutGuide
         let content = scrollView.contentLayoutGuide
         stackTop = contentStack.topAnchor.constraint(equalTo: contentView.topAnchor)
-        stackLeading = contentStack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor)
-        stackTrailing = contentView.trailingAnchor.constraint(equalTo: contentStack.trailingAnchor)
+        stackLeft = contentStack.leftAnchor.constraint(equalTo: contentView.leftAnchor)
+        stackRight = contentView.rightAnchor.constraint(equalTo: contentStack.rightAnchor)
         stackBottom = contentView.bottomAnchor.constraint(greaterThanOrEqualTo: contentStack.bottomAnchor)
-        footerLeading = poweredByLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor)
-        footerTrailing = contentView.trailingAnchor.constraint(equalTo: poweredByLabel.trailingAnchor)
+        footerLeft = poweredByLabel.leftAnchor.constraint(equalTo: contentView.leftAnchor)
+        footerRight = contentView.rightAnchor.constraint(equalTo: poweredByLabel.rightAnchor)
         // The footer goes to the bottom when there is room, else 24 below the content.
         footerTop = poweredByLabel.topAnchor.constraint(greaterThanOrEqualTo: contentStack.bottomAnchor, constant: Self.footerSpacing)
         footerBottom = contentView.bottomAnchor.constraint(equalTo: poweredByLabel.bottomAnchor)
@@ -295,11 +336,11 @@ public final class PayriffPaymentView: UIView {
             minimumHeight,
             fillHeight,
             stackTop,
-            stackLeading,
-            stackTrailing,
+            stackLeft,
+            stackRight,
             stackBottom,
-            footerLeading,
-            footerTrailing,
+            footerLeft,
+            footerRight,
             footerPlacement,
             badgesRow.topAnchor.constraint(equalTo: badgesView.topAnchor),
             badgesRow.bottomAnchor.constraint(equalTo: badgesView.bottomAnchor),
@@ -313,21 +354,6 @@ public final class PayriffPaymentView: UIView {
         for label in [errorLabel, secureLabel, poweredByLabel] {
             label.setContentHuggingPriority(.required, for: .vertical)
         }
-    }
-
-    /// An image of the view at its size in points (CONTRACT §16.14), with its VoiceOver label.
-    private static func imageView(_ asset: PaymentViewAsset) -> UIImageView {
-        let view = UIImageView(image: asset.image)
-        view.contentMode = .scaleAspectFit
-        view.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            view.widthAnchor.constraint(equalToConstant: asset.size.width),
-            view.heightAnchor.constraint(equalToConstant: asset.size.height),
-        ])
-        view.isAccessibilityElement = asset.accessibilityLabel != nil
-        view.accessibilityLabel = asset.accessibilityLabel
-        view.accessibilityTraits = .image
-        return view
     }
 
     /// The gaps of CONTRACT §16.14 between the parts that are shown: 24 between the form and Pay,
@@ -358,11 +384,11 @@ public final class PayriffPaymentView: UIView {
         let padding = style.padding
         let bottom = padding.bottom + max(0, safe.bottom - keyboardOverlap)
         stackTop.constant = padding.top + safe.top
-        stackLeading.constant = padding.left + safe.left
-        stackTrailing.constant = padding.right + safe.right
+        stackLeft.constant = padding.left + safe.left
+        stackRight.constant = padding.right + safe.right
         stackBottom.constant = bottom
-        footerLeading.constant = padding.left + safe.left
-        footerTrailing.constant = padding.right + safe.right
+        footerLeft.constant = padding.left + safe.left
+        footerRight.constant = padding.right + safe.right
         footerBottom.constant = bottom
         minimumHeight.constant = -keyboardOverlap
         fillHeight.constant = -keyboardOverlap
@@ -389,8 +415,13 @@ public final class PayriffPaymentView: UIView {
 
     private func applyStyle() {
         backgroundColor = style.backgroundColor
+        let smoothing = CornerSmoothing.clamped(style.cornerSmoothing)
+        form.paymentViewLook = PaymentViewFormLook(cornerSmoothing: smoothing, badgeBorderColor: style.badgeBorderColor)
         form.style = style.formStyle
         payButton.apply(style)
+        for badge in badgeViews {
+            badge.apply(borderColor: style.badgeBorderColor ?? PayriffPaymentViewStyle.Defaults.badgeBorder, cornerSmoothing: smoothing)
+        }
         errorLabel.font = CardFormSectionView.scaledFont(style.formStyle.errorTextStyle.font, relativeTo: .footnote)
         errorLabel.textColor = style.formStyle.errorTextStyle.color ?? style.formStyle.errorColor
         secureLabel.font = Self.secondaryFont
@@ -404,6 +435,7 @@ public final class PayriffPaymentView: UIView {
         footerTop.isActive = style.showPoweredBy
         footerBottom.isActive = style.showPoweredBy
         state.payButtonLabel = style.payButtonLabel
+        state.payButtonTitle = style.payButtonTitle
         updateSpacing()
         updateInsets()
         applyTexts()
@@ -414,10 +446,16 @@ public final class PayriffPaymentView: UIView {
         CardFormSectionView.scaledFont(.systemFont(ofSize: secondaryFontSize), relativeTo: .caption1)
     }
 
-    /// The texts in the effective language (or the style's): the Pay title, the secure line and
-    /// the footer.
+    /// The texts in the effective language, with your texts (or the style's): the Pay title, the
+    /// secure line and the footer. Arabic makes the view right to left (CONTRACT §19.3).
     private func applyTexts() {
-        state.strings = CardStrings(language: form.effectiveLanguage)
+        let language = form.effectiveLanguage
+        state.strings = CardStrings(language: language, overrides: form.effectiveStrings)
+        if language.isRightToLeft || forcesRightToLeft {
+            forcesRightToLeft = language.isRightToLeft
+            applyLayoutDirection(forcesRightToLeft ? .forceRightToLeft : .unspecified)
+            setNeedsLayout()
+        }
         secureLabel.text = PaymentViewState.nonBlank(style.secureNoteText) ?? state.strings.view(.secure)
         walletDivider.text = PaymentViewState.nonBlank(style.walletDividerText) ?? state.strings.view(.orPayByCard)
         poweredByLabel.attributedText = poweredByText()
@@ -425,8 +463,9 @@ public final class PayriffPaymentView: UIView {
         render()
     }
 
-    /// `view.poweredBy` with the Payriff logo (82×16) where the word "Payriff" is, centred on the
-    /// text: "Powered by [logo]", "[logo] tərəfindən hazırlanıb". The logo follows the view's
+    /// `view.poweredBy` with the Payriff logo (82×16) where the first "Payriff" is, centred on the
+    /// text: "Powered by [logo]", "[logo] tərəfindən hazırlanıb"; a text of yours without
+    /// "Payriff" is followed by a space and the logo (CONTRACT §18.6). The logo follows the view's
     /// appearance: `payriff-logo`, or `payriff-logo-dark` in dark mode (CONTRACT §16.14).
     func poweredByText() -> NSAttributedString {
         let font = Self.secondaryFont
@@ -439,9 +478,10 @@ public final class PayriffPaymentView: UIView {
         ]
         let strings = state.strings
         let asset = PaymentViewAsset.logo(dark: traitCollection.userInterfaceStyle == .dark)
-        guard let parts = strings.poweredByParts, let logo = asset.image else {
+        guard let logo = asset.image else {
             return NSAttributedString(string: strings.view(.poweredBy), attributes: attributes)
         }
+        let parts = strings.footerParts
         let size = asset.size
         let attachment = NSTextAttachment()
         attachment.image = logo
@@ -598,6 +638,8 @@ public final class PayriffPaymentView: UIView {
         loadTask = nil
         let report = state.deviceWasRefused(refusal)
         render()
+        // CONTRACT §18.5: the view gets no order.
+        onLoadFailed?(refusal)
         if let report { onResult?(report) }
         return false
     }
@@ -632,6 +674,11 @@ public final class PayriffPaymentView: UIView {
         let fatal = state.orderDidLoad(result)
         if case .success(let order) = result { decideApplePay(for: order) }
         render()
+        // CONTRACT §18.5: every answer of the order, then a fatal error once.
+        switch result {
+        case .success(let order): onOrderLoaded?(order)
+        case .failure(let error): onLoadFailed?(error)
+        }
         if let fatal { onResult?(fatal) }
     }
 
@@ -668,6 +715,8 @@ public final class PayriffPaymentView: UIView {
         guard state.isPayEnabled, !form.isProcessing else { return }
         state.paymentWillStart()
         render()
+        // CONTRACT §18.5: the attempt starts; nothing is sent yet.
+        onPaymentStarted?(.card)
         // The view stays alive until the result is delivered.
         Payriff.confirmCardPayment(form, orderId: orderId, clientSecret: clientSecret, from: presenter) { result in
             self.paymentDidFinish(result)
@@ -690,6 +739,8 @@ public final class PayriffPaymentView: UIView {
         state.paymentWillStart()
         form.setProcessing(true)
         render()
+        // CONTRACT §18.5: the attempt starts before the Apple Pay sheet opens.
+        onPaymentStarted?(.applePay)
         // The view stays alive until the outcome is delivered.
         Payriff.startApplePayPayment(
             request,
@@ -697,7 +748,8 @@ public final class PayriffPaymentView: UIView {
             clientSecret: clientSecret,
             anchor: self,
             presenter: presenter,
-            language: form.effectiveLanguage
+            language: form.effectiveLanguage,
+            strings: form.effectiveStrings
         ) { outcome in
             self.applePayDidFinish(outcome)
         }
@@ -788,13 +840,35 @@ final class PaymentViewContentView: UIView {
     }
 }
 
-/// The Pay button of ``PayriffPaymentView`` (CONTRACT §16.14): the brand colour, a white title,
-/// 50% opacity while disabled, and a spinner in place of the title while a payment runs.
+/// The Pay button of ``PayriffPaymentView`` (CONTRACT §16.14, §18.2, §18.3): the brand colour, a
+/// white title, 50% opacity while disabled (or the style's disabled colours at full opacity), a
+/// spinner in place of the title while a payment runs, and the style's corner smoothing.
 @MainActor
 final class PaymentViewPayButton: UIControl {
     let titleLabel = UILabel()
     let spinner = UIActivityIndicatorView(style: .medium)
     private var minimumHeight: NSLayoutConstraint!
+    /// The colours of the enabled and the disabled button.
+    private var colors = Colors(
+        fill: PayriffPaymentViewStyle.Defaults.button,
+        text: PayriffPaymentViewStyle.Defaults.buttonText,
+        disabledFill: nil,
+        disabledText: nil
+    )
+
+    /// The button's shape (internal for tests); continuous corners without smoothing, as in rc.3.
+    private(set) lazy var shape = SmoothedShape(view: self, defaultCornerCurve: .continuous)
+
+    /// The style's colours of the button.
+    private struct Colors {
+        var fill: UIColor
+        var text: UIColor
+        var disabledFill: UIColor?
+        var disabledText: UIColor?
+
+        /// Whether a disabled button has colours of its own, at full opacity (CONTRACT §18.3).
+        var hasDisabledColors: Bool { disabledFill != nil || disabledText != nil }
+    }
 
     /// The space between the title and the button's edges.
     static let titleInsets = UIEdgeInsets(top: 8, left: 16, bottom: 8, right: 16)
@@ -823,7 +897,6 @@ final class PaymentViewPayButton: UIControl {
     override init(frame: CGRect) {
         super.init(frame: frame)
         isAccessibilityElement = true
-        layer.cornerCurve = .continuous
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.textAlignment = .center
         titleLabel.lineBreakMode = .byTruncatingTail
@@ -856,20 +929,44 @@ final class PaymentViewPayButton: UIControl {
     }
 
     func apply(_ style: PayriffPaymentViewStyle) {
-        backgroundColor = style.buttonColor
-        layer.cornerRadius = style.buttonCornerRadius
+        colors = Colors(
+            fill: style.buttonColor,
+            text: style.buttonTextStyle.color ?? PayriffPaymentViewStyle.Defaults.buttonText,
+            disabledFill: style.buttonDisabledColor,
+            disabledText: style.buttonDisabledTextColor
+        )
+        shape.update(cornerRadius: style.buttonCornerRadius, smoothing: style.cornerSmoothing)
         minimumHeight.constant = style.buttonHeight
         titleLabel.font = CardFormSectionView.scaledFont(style.buttonTextStyle.font, relativeTo: .body)
-        let color = style.buttonTextStyle.color ?? PayriffPaymentViewStyle.Defaults.buttonText
-        titleLabel.textColor = color
-        spinner.color = color
+        update()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        shape.layout()
     }
 
     /// Whether a tap pays: enabled and not busy.
     var isActive: Bool { isEnabled && !isBusy }
 
+    /// Whether the button shows the style's disabled colours at full opacity now.
+    var showsDisabledColors: Bool { !isActive && colors.hasDisabledColors }
+
     private func update() {
-        alpha = isActive ? (isHighlighted ? 0.8 : 1) : 0.5
+        let fill: UIColor
+        let text: UIColor
+        if showsDisabledColors {
+            fill = colors.disabledFill ?? colors.fill
+            text = colors.disabledText ?? colors.text
+            alpha = 1
+        } else {
+            fill = colors.fill
+            text = colors.text
+            alpha = isActive ? (isHighlighted ? 0.8 : 1) : 0.5
+        }
+        backgroundColor = fill
+        titleLabel.textColor = text
+        spinner.color = text
         titleLabel.isHidden = isBusy
         if isBusy {
             spinner.startAnimating()
@@ -877,6 +974,70 @@ final class PaymentViewPayButton: UIControl {
             spinner.stopAnimating()
         }
         accessibilityTraits = isActive ? .button : [.button, .notEnabled]
+    }
+}
+
+/// A badge of the badge row of ``PayriffPaymentView`` (CONTRACT §18.4): the brand's frameless mark
+/// (``PaymentViewAsset``) at the asset's size, in a 1-point frame with 4-point outer corners and a
+/// transparent fill that is drawn in code, in the style's badge border colour and corner
+/// smoothing. VoiceOver reads the brand's name.
+@MainActor
+final class PaymentViewBadgeView: UIView {
+    let asset: PaymentViewAsset
+    let imageView: UIImageView
+
+    /// The frame's outer corner radius and width.
+    static let cornerRadius: CGFloat = 4
+    static let borderWidth: CGFloat = 1
+
+    /// The frame (internal for tests); circular corners without smoothing, as the framed images had.
+    private(set) lazy var shape = SmoothedShape(view: self)
+
+    init(asset: PaymentViewAsset) {
+        self.asset = asset
+        imageView = UIImageView(image: asset.image)
+        super.init(frame: .zero)
+        backgroundColor = .clear
+        isOpaque = false
+        imageView.contentMode = .scaleAspectFit
+        imageView.translatesAutoresizingMaskIntoConstraints = false
+        imageView.isAccessibilityElement = false
+        addSubview(imageView)
+        translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: asset.size.width),
+            heightAnchor.constraint(equalToConstant: asset.size.height),
+            imageView.topAnchor.constraint(equalTo: topAnchor),
+            imageView.bottomAnchor.constraint(equalTo: bottomAnchor),
+            imageView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            imageView.trailingAnchor.constraint(equalTo: trailingAnchor),
+        ])
+        isAccessibilityElement = asset.accessibilityLabel != nil
+        accessibilityLabel = asset.accessibilityLabel
+        accessibilityTraits = .image
+        apply(borderColor: PayriffPaymentViewStyle.Defaults.badgeBorder, cornerSmoothing: 0)
+        if #available(iOS 17.0, *) {
+            registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (badge: PaymentViewBadgeView, _: UITraitCollection) in
+                badge.shape.resolveColors()
+            }
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    /// The frame's colour and corner smoothing.
+    func apply(borderColor: UIColor, cornerSmoothing: CGFloat) {
+        shape.borderColor = borderColor
+        shape.update(cornerRadius: Self.cornerRadius, smoothing: cornerSmoothing, borderWidth: Self.borderWidth)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        // UIKit lays views out again when the appearance changes.
+        shape.layout()
     }
 }
 

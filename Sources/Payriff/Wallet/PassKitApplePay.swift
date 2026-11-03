@@ -8,9 +8,15 @@ import PassKit
 /// has no payment UI.
 struct PassKitApplePay: ApplePayPlatform {
     func canMakePayments() -> Bool {
+        canMakePayments(region: .az)
+    }
+
+    /// Whether the device can pay with the region's networks (CONTRACT §19.4): mada, Visa or
+    /// Mastercard in region `sa`, Visa or Mastercard otherwise.
+    func canMakePayments(region: PayriffRegion) -> Bool {
         #if canImport(PassKit) && canImport(UIKit)
         return PKPaymentAuthorizationController.canMakePayments(
-            usingNetworks: ApplePayRequest.supportedNetworks,
+            usingNetworks: region.applePayNetworks,
             capabilities: ApplePayRequest.merchantCapabilities
         )
         #else

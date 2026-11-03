@@ -8,10 +8,11 @@ import Foundation
 enum CardNextAction: Sendable, Equatable, CustomStringConvertible, CustomReflectable {
     /// A 3-D Secure challenge: a form POST of `form` to `url` in the 3DS sheet.
     case challenge(url: URL, form: [FormField])
-    /// The 3DS method: POST `threeDSMethodData` to `methodURL` and an empty POST to
-    /// `methodServerURL` in hidden web views (each only when set), then poll `/three-ds`.
+    /// The 3-D Secure Method step (CONTRACT §19.1): POST `threeDSMethodData` to `methodURL` when
+    /// both are set, and an empty POST to `methodServerURL` when it is set, in hidden web views,
+    /// then ask `/three-ds` for the next step. Also every `THREE_DS` without `accessUrl`.
     case method(methodURL: URL?, methodData: String?, methodServerURL: URL?)
-    /// Wait 1 s, then poll `/three-ds`.
+    /// Ask `/three-ds` again in 2 s (CONTRACT §19.1).
     case wait
     /// Open `url` (GET) in the 3DS sheet.
     case redirect(URL)
@@ -29,10 +30,12 @@ enum CardNextAction: Sendable, Equatable, CustomStringConvertible, CustomReflect
     /// No children, so `dump` never shows `creq` or `threeDSMethodData`.
     var customMirror: Mirror { Mirror(self, children: [], displayStyle: .enum) }
 
-    /// Whether this is a `method` with nothing to post.
-    var isEmptyMethod: Bool {
-        if case .method(nil, _, nil) = self { return true }
-        return false
+    /// The hidden web views of a `method` (CONTRACT §19.1, `card_next_action.json` →
+    /// `methodSteps`): the issuer's only with both its URL and its data, the 3DS server's with its
+    /// URL. `nil` for any other action.
+    var methodSteps: (issuer: Bool, server: Bool)? {
+        guard case .method(let methodURL, let methodData, let serverURL) = self else { return nil }
+        return (methodURL != nil && methodData != nil, serverURL != nil)
     }
 
     /// The action type, for logs: the URLs redacted as in every log entry (CONTRACT §11), never
@@ -72,7 +75,9 @@ enum CardNextAction: Sendable, Equatable, CustomStringConvertible, CustomReflect
                 self = .invalid
                 return
             }
-            self = .method(methodURL: methodURL, methodData: values["threeDSMethodData"].flatMap { $0 }, methodServerURL: serverURL)
+            // An empty value counts as missing (CONTRACT §19.1).
+            let methodData = values["threeDSMethodData"].flatMap { $0 }.flatMap(Self.nonEmptyString)
+            self = .method(methodURL: methodURL, methodData: methodData, methodServerURL: serverURL)
         case "WAIT":
             self = .wait
         case "REDIRECT":
