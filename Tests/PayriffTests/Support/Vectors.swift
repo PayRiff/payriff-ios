@@ -142,6 +142,13 @@ enum Vectors {
         ],
         // Certificate pinning (CONTRACT §16.15), asserted by CertificatePinningTests.
         "tls_pins": ["description", "hosts", "pins", "trustAnchors", "currentChain", "gccpayChain", "interceptedChain"],
+        // Wallets (CONTRACT §17), asserted by WalletVectorTests. Native iOS has no Google Pay: its
+        // sections are pinned there, and the Android and Flutter SDKs assert them.
+        "wallet": [
+            "description", "applePayMerchantIdentifiers", "googlePayMerchantIds", "availability", "amounts",
+            "googlePayEnvironments", "googlePayRequests", "applePayRequests", "payRequests", "applePaySheet",
+            "buttonStyles",
+        ],
     ]
 
     /// Vector files that no code in this package implements yet. Their sections are pinned here

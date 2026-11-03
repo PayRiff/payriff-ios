@@ -1,3 +1,29 @@
+## [1.0.0-rc.3] - 2026-11-03
+
+In-app Apple Pay (CONTRACT revision 7, §17).
+
+### Added
+
+- Apple Pay with your own merchant ID: `PayriffConfig.applePay` takes a `PayriffApplePayConfig(merchantIdentifier:merchantName:)`. The merchant identifier is trimmed and must start with `merchant.`; an invalid one keeps Apple Pay off and `configure` logs `Invalid Apple Pay configuration: …`, while cards work as usual. `PayriffConfig`'s description and the `Configured Payriff` log line show the merchant identifier, which is not secret.
+- `PayriffPaymentView` and `PayriffPaymentScreen` show Apple's Apple Pay button (`PKPaymentButton`) above the card form, then "Or pay by card" (`view.orPayByCard`, in Azerbaijani, English and Russian), once the order is read and Apple Pay is offered: the configuration is valid, the device is not compromised, the order is `CREATED` or `PENDING` and lists `APPLE_PAY`, and the device can pay with Visa or Mastercard through Apple Pay. Without Apple Pay the layout is unchanged. While any payment runs the form is locked, Pay shows its spinner and the Apple Pay button is dimmed; closing the Apple Pay sheet reports nothing.
+- `PayriffPaymentViewStyle.applePayButton` (`PayriffApplePayButtonStyle`: `type` `PayriffApplePayButtonType`, `theme` `PayriffApplePayButtonTheme`, `cornerRadius`, `height`; at least 40 high, never a negative radius), `walletDividerText` and `showWalletDivider`.
+- `PayriffApplePayButton` (UIKit) and `PayriffApplePayButtonView` (SwiftUI): the Apple Pay button alone, for screens of your own, with `orderId`, `clientSecret`, `style`, `onAvailabilityChange` and `onResult`. It reads the order when it appears, has no size until Apple Pay is offered, and reports a closed sheet as `cancelled(userClosed)` with the order id and status `UNKNOWN`.
+- The Apple Pay sheet (`PKPaymentAuthorizationController`) shows the order's amount with two decimals, in decimal arithmetic, and the merchant name: `merchantName`, else the order's, else the app's display name. The token (`paymentData` as UTF-8 text, unchanged) goes to `POST /pay` with `method` `APPLE_PAY`, a new idempotency key and no `x-secret-key`, over the pinned Client API with the same retries; then `nextAction` and status polling run as for cards. The sheet is completed exactly once: success for a final success, failure (and the SDK closes it) for a decline, a cancelled or unexpected status or an error; when 3-D Secure follows, or when no status is final 20 s after the authorization, the sheet shows success, closes, and the payment goes on.
+- `PayriffClientOrder.applePay` (`PayriffClientOrder.ApplePay`: `merchantIdentifier`) and `googlePay` (`PayriffClientOrder.GooglePay`: `gateway`, `gatewayMerchantId`), parsed as the web SDK does.
+- The error code `WALLET_FAILED`: the Apple Pay sheet could not be shown, or it returned no payment data. Not retryable, not fatal.
+- Example app: `PAYRIFF_APPLE_PAY_MERCHANT_ID` in the xcconfig files and Info.plist, passed to `PayriffConfig.applePay`. The example target has no Apple Pay capability; the README says how to add it.
+
+### Changed
+
+- `Payriff.isPaymentInProgress` and `PAYMENT_IN_PROGRESS` cover Apple Pay payments too: one payment at a time, by card or with Apple Pay. The message is now "Another Payriff payment is already running."
+- The Pay button's amount is formatted in decimal arithmetic only, as the Apple Pay sheet's.
+
+### Security
+
+- The device integrity checks run for Apple Pay when the view or the button appears, on the tap and right before the token is sent; a compromised device is not offered Apple Pay and gets `DEVICE_COMPROMISED`.
+- The Apple Pay token is never logged and never part of an error or a description; the HTTP details show `encryptedMessage` only as `***(<length>)`. No contact fields are requested, and none reach the SDK.
+- The pod links PassKit.
+
 ## [1.0.0-rc.2] - 2026-10-27
 
 Second release candidate of 1.0.0 (CONTRACT revision 6). The API can still change before 1.0.0.

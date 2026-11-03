@@ -1,0 +1,88 @@
+#if canImport(UIKit) && canImport(WebKit)
+import UIKit
+
+@available(iOSApplicationExtension, unavailable)
+@MainActor
+extension Payriff {
+    /// Whether Apple Pay is offered for `order` (CONTRACT §17.3), with the current configuration,
+    /// on a device that passed the integrity check.
+    static func applePayOffer(for order: PayriffClientOrder) -> ApplePayOffer {
+        let config = configuration
+        return ApplePayOffer.decide(
+            config: config?.applePay,
+            region: config?.region ?? .az,
+            isDeviceTrusted: true,
+            order: order,
+            canMakePayments: { services.applePay.canMakePayments() },
+            appName: { services.appName() }
+        )
+    }
+
+    /// Starts an Apple Pay payment from a tap (CONTRACT §17.6): one payment at a time, the device
+    /// integrity check, the configuration and the order's credentials, then the Apple Pay sheet
+    /// with `request`. The token is paid like a card (``CardPaymentFlow``), and 3-D Secure opens in
+    /// the SDK's sheet from `anchor`'s window, or from `presenter`.
+    ///
+    /// `completion` runs exactly once on the main actor, after the sheet is gone. Early failures
+    /// are delivered asynchronously, so `completion` never runs inside this call.
+    @discardableResult
+    static func startApplePayPayment(
+        _ request: ApplePayRequest,
+        orderId: String,
+        clientSecret: String,
+        anchor: UIView?,
+        presenter: UIViewController?,
+        language: PayriffLanguage,
+        opener: (any ExternalURLOpening)? = nil,
+        completion: @escaping @MainActor (ApplePayPayment.Outcome) -> Void
+    ) -> ApplePayPayment? {
+        func fail(_ error: PayriffError) -> ApplePayPayment? {
+            Log.error("The Apple Pay payment could not start: \(error.code.rawValue): \(error.message)")
+            Task { @MainActor in completion(.finished(.failed(error))) }
+            return nil
+        }
+
+        // One payment at a time, by card or with Apple Pay (CONTRACT §9.5).
+        guard !isPaymentInProgress else { return fail(.paymentInProgress) }
+        // CONTRACT §17.11: the device is checked on the tap, and again right before POST /pay,
+        // with the configuration the payment started with.
+        let allowsCompromisedDevices = configuration?.allowCompromisedDevices ?? false
+        if let refusal = deviceIntegrityError(allowCompromisedDevices: allowsCompromisedDevices) {
+            return fail(refusal)
+        }
+        let context: CardContext
+        switch cardContext(orderId: orderId, clientSecret: clientSecret) {
+        case .failure(let error): return fail(error)
+        case .success(let value): context = value
+        }
+        let ui = CardFlowPresenter(anchor: anchor, presenter: presenter, language: language, opener: opener ?? ApplicationURLOpener())
+        let clock = services.clock
+        let payment = ApplePayPayment(
+            orderId: context.orderId,
+            request: request,
+            sheet: services.applePay.makeSheet(),
+            clock: clock,
+            makeFlow: { token in
+                CardPaymentFlow(
+                    orderId: context.orderId,
+                    wallet: token,
+                    apiHost: context.apiHost,
+                    dependencies: CardPaymentFlow.Dependencies(
+                        client: context.client,
+                        clock: clock,
+                        checkDevice: { deviceIntegrityError(allowCompromisedDevices: allowsCompromisedDevices) }
+                    ),
+                    ui: ui
+                )
+            }
+        )
+        activeApplePayPayment = payment
+        Task { @MainActor in
+            let outcome = await payment.run()
+            activeApplePayPayment = nil
+            completion(outcome)
+        }
+        return payment
+    }
+}
+#endif

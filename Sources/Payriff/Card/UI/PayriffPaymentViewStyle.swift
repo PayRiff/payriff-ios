@@ -1,7 +1,7 @@
 #if canImport(UIKit)
 import UIKit
 
-/// The look of ``PayriffPaymentView`` and ``PayriffPaymentScreen`` (CONTRACT §16.14).
+/// The look of ``PayriffPaymentView`` and ``PayriffPaymentScreen`` (CONTRACT §16.14, §17.9).
 ///
 /// Every property has a default, and the defaults reproduce the card part of Payriff's hosted
 /// payment page (pay.payriff.com) in the system font, in light and dark mode. Change only what you
@@ -72,6 +72,21 @@ public struct PayriffPaymentViewStyle: Sendable, Equatable {
     /// information".
     public var formStyle: PayriffCardFormStyle
 
+    /// The Apple Pay button above the card form, shown when Apple Pay is offered
+    /// (``PayriffConfig/applePay``): its type, theme, corner radius and height. A `nil` height or
+    /// corner radius takes ``buttonHeight`` and ``buttonCornerRadius``. Defaults to the plain
+    /// button in the automatic theme.
+    public var applePayButton: PayriffApplePayButtonStyle
+
+    /// The text of the divider between the Apple Pay button and the card form, in place of "Or
+    /// pay by card" in the view's language; it is shown as it is in every language. Trimmed; blank
+    /// counts as `nil`. Defaults to `nil`: the localized text.
+    public var walletDividerText: String?
+
+    /// Whether to show the divider under the Apple Pay button. Defaults to `true`. It shows only
+    /// with the button.
+    public var showWalletDivider: Bool
+
     /// Creates a style. Every argument defaults to the look of Payriff's hosted payment page.
     public init(
         backgroundColor: UIColor = Defaults.background,
@@ -86,7 +101,10 @@ public struct PayriffPaymentViewStyle: Sendable, Equatable {
         showSecureNote: Bool = true,
         secureNoteText: String? = nil,
         showPoweredBy: Bool = true,
-        formStyle: PayriffCardFormStyle = PayriffCardFormStyle()
+        formStyle: PayriffCardFormStyle = PayriffCardFormStyle(),
+        applePayButton: PayriffApplePayButtonStyle = PayriffApplePayButtonStyle(),
+        walletDividerText: String? = nil,
+        showWalletDivider: Bool = true
     ) {
         self.backgroundColor = backgroundColor
         self.padding = padding
@@ -101,6 +119,9 @@ public struct PayriffPaymentViewStyle: Sendable, Equatable {
         self.secureNoteText = secureNoteText
         self.showPoweredBy = showPoweredBy
         self.formStyle = formStyle
+        self.applePayButton = applePayButton
+        self.walletDividerText = walletDividerText
+        self.showWalletDivider = showWalletDivider
     }
 
     /// The look of Payriff's hosted payment page; the same as `PayriffPaymentViewStyle()`.

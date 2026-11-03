@@ -2,12 +2,15 @@
 import UIKit
 import WebKit
 
-/// The UIKit side of a card payment's 3-D Secure step (CONTRACT §16.7, §16.8): the 3DS sheet and
-/// the hidden web views of the 3DS method. Each payment has its own presenter.
+/// The UIKit side of a payment's 3-D Secure step (CONTRACT §16.7, §16.8), by card or with Apple
+/// Pay: the 3DS sheet and the hidden web views of the 3DS method. Each payment has its own
+/// presenter.
 @available(iOSApplicationExtension, unavailable)
 @MainActor
 final class CardFlowPresenter: CardFlowUI {
-    private weak var form: PayriffCardForm?
+    /// The view the payment started from (the card form, the payment view or the Apple Pay
+    /// button): its window shows the sheet and holds the hidden web views.
+    private weak var anchor: UIView?
     private weak var explicitPresenter: UIViewController?
     private let language: PayriffLanguage
     private let opener: any ExternalURLOpening
@@ -20,18 +23,18 @@ final class CardFlowPresenter: CardFlowUI {
     /// reaches the app's default store or the disk, and the data goes away with the payment.
     private(set) var websiteDataStore: WKWebsiteDataStore?
 
-    init(form: PayriffCardForm, presenter: UIViewController?, language: PayriffLanguage, opener: any ExternalURLOpening) {
-        self.form = form
+    init(anchor: UIView?, presenter: UIViewController?, language: PayriffLanguage, opener: any ExternalURLOpening) {
+        self.anchor = anchor
         self.explicitPresenter = presenter
         self.language = language
         self.opener = opener
     }
 
     /// The view controller to present from: the one the integrator passed, else the top-most one
-    /// of the form's window, else of the foreground scene.
+    /// of the anchor's window, else of the foreground scene.
     private func resolvePresenter() -> UIViewController? {
         if let explicitPresenter { return PresenterResolver.presenter(from: explicitPresenter) }
-        if let window = form?.window { return PresenterResolver.presenter(in: window) }
+        if let window = anchor?.window { return PresenterResolver.presenter(in: window) }
         return PresenterResolver.presenter(from: nil)
     }
 
@@ -99,7 +102,7 @@ final class CardFlowPresenter: CardFlowUI {
     }
 
     func startMethodFrames(_ requests: [URLRequest], apiHost: String) {
-        let window = form?.window ?? resolvePresenter()?.viewIfLoaded?.window
+        let window = anchor?.window ?? resolvePresenter()?.viewIfLoaded?.window
         methodFrames.start(requests, apiHost: apiHost, websiteDataStore: paymentWebsiteDataStore(), in: window)
     }
 
@@ -245,7 +248,8 @@ extension Payriff {
             return nil
         }
 
-        guard activeCardFlow == nil, !form.isProcessing else { return fail(.paymentInProgress) }
+        // One payment at a time, by card or with Apple Pay (CONTRACT §9.5).
+        guard !isPaymentInProgress, !form.isProcessing else { return fail(.paymentInProgress) }
         // CONTRACT §16.16: the device is checked before anything is sent, and again right before
         // the card is encrypted, with the configuration the payment started with.
         let allowsCompromisedDevices = configuration?.allowCompromisedDevices ?? false
@@ -263,7 +267,7 @@ extension Payriff {
         case .success(let value): card = value
         }
         let ui = CardFlowPresenter(
-            form: form,
+            anchor: form,
             presenter: presenter,
             language: form.effectiveLanguage,
             opener: opener ?? ApplicationURLOpener()

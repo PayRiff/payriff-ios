@@ -104,12 +104,12 @@ extension GlobalStateTests {
         for text in [config.description, config.debugDescription, String(reflecting: config), dumped] {
             #expect(!text.contains("GLOBALTEST123"))
         }
-        #expect(config.description == "PayriffConfig(publishableKey: pr_pk_live_***(\(Self.publishableKey.count)), environment: sandbox, region: az, language: AZ, enableLogging: false, allowCompromisedDevices: false)")
-        #expect(Mirror(reflecting: config).children.map(\.label) == ["publishableKey", "environment", "region", "language", "enableLogging", "allowCompromisedDevices"])
+        #expect(config.description == "PayriffConfig(publishableKey: pr_pk_live_***(\(Self.publishableKey.count)), environment: sandbox, region: az, language: AZ, enableLogging: false, allowCompromisedDevices: false, applePay: nil)")
+        #expect(Mirror(reflecting: config).children.map(\.label) == ["publishableKey", "environment", "region", "language", "enableLogging", "allowCompromisedDevices", "applePay"])
         #expect(PayriffConfig(publishableKey: "abc").description.contains("publishableKey: ***(3)"))
-        #expect(PayriffConfig().description == "PayriffConfig(publishableKey: nil, environment: production, region: az, language: nil, enableLogging: false, allowCompromisedDevices: false)")
+        #expect(PayriffConfig().description == "PayriffConfig(publishableKey: nil, environment: production, region: az, language: nil, enableLogging: false, allowCompromisedDevices: false, applePay: nil)")
         #expect(PayriffConfig(region: .sa).description.contains("environment: production, region: sa, language: nil"))
-        #expect(PayriffConfig(allowCompromisedDevices: true).description.hasSuffix("allowCompromisedDevices: true)"))
+        #expect(PayriffConfig(allowCompromisedDevices: true).description.hasSuffix("allowCompromisedDevices: true, applePay: nil)"))
         #expect(!PayriffConfig().allowCompromisedDevices, "card payments are refused on a compromised device by default")
     }
 

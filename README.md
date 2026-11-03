@@ -3,6 +3,7 @@
 Accept card payments with [Payriff](https://payriff.com) in your iOS app. Your server creates the order; the app shows `PayriffPaymentView` (UIKit) or `PayriffPaymentScreen` (SwiftUI), a ready-made payment screen that pays the order with your **publishable key** and the order's **`clientSecret`**. The SDK encrypts the card on the device, runs 3-D Secure in a native sheet, checks the order status and gives you a typed `PayriffResult`. For a screen of your own, use the card form (`PayriffCardForm`, `PayriffCardFormView`) and `Payriff.confirmCardPayment` that the payment view is built on.
 
 - A ready-made payment screen that looks like the card part of Payriff's hosted payment page (pay.payriff.com) by default and can be restyled: the card form with Visa and Mastercard marks, a Pay button with the amount, localized labels and errors.
+- Apple Pay with your own merchant ID: Apple's button above the card form, or on its own ([Apple Pay](#apple-pay)).
 - The card never reaches your code or logs; it leaves the device only encrypted (AES-256-GCM, the key wrapped with Payriff's pinned RSA key).
 - Pinned connections to Payriff's API, and card payments refused on jailbroken or hooked devices ([Security](#security)).
 - 3-D Secure in a sheet that reads as part of your app; web views appear only for 3-D Secure.
@@ -21,6 +22,7 @@ Accept card payments with [Payriff](https://payriff.com) in your iOS app. Your s
 - [Build your own screen](#build-your-own-screen)
   - [Card form](#card-form)
   - [Customise the card form](#customise-the-card-form)
+- [Apple Pay](#apple-pay)
 - [Configuration](#configuration)
   - [Regions](#regions)
 - [Handling `PayriffResult`](#handling-payriffresult)
@@ -66,7 +68,7 @@ Or add it to `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/PayRiff/payriff-ios", exact: "1.0.0-rc.2"),
+    .package(url: "https://github.com/PayRiff/payriff-ios", exact: "1.0.0-rc.3"),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [
@@ -75,7 +77,7 @@ targets: [
 ]
 ```
 
-`1.0.0-rc.2` is the release candidate of 1.0.0. In Xcode choose the **Exact Version** rule with `1.0.0-rc.2`. After 1.0.0, use `from: "1.0.0"` (the **Up to Next Major Version** rule).
+`1.0.0-rc.3` is the release candidate of 1.0.0. In Xcode choose the **Exact Version** rule with `1.0.0-rc.3`. After 1.0.0, use `from: "1.0.0"` (the **Up to Next Major Version** rule).
 
 ### CocoaPods (coming soon)
 
@@ -187,6 +189,7 @@ PayriffPaymentView(
 - The result drives your UI only: fulfil the order after your server confirms it ([Fulfil on your server](#fulfil-on-your-server)).
 - Call `Payriff.configure` before you show the view. A new `style` or `language` applies at once and keeps what the customer typed. In SwiftUI, a new `orderId` or `clientSecret` makes the screen read the new order.
 - The 3-D Secure sheet is presented from `presenter` (UIKit only) or, by default, from the top-most view controller of the view's window.
+- With `PayriffConfig.applePay` set, the view also shows Apple's Apple Pay button above the card form when the order accepts Apple Pay ([Apple Pay](#apple-pay)).
 
 ### Page, bottom sheet or popup
 
@@ -321,8 +324,11 @@ let paymentView = PayriffPaymentView(orderId: order.orderId, clientSecret: order
 | `secureNoteText` | `nil`: "Proceed securely by PCI DSS" in the view's language. A text you set replaces it in every language. |
 | `showPoweredBy` | `true`: "Powered by" and the Payriff logo at the bottom; in dark mode the logo's wordmark is light (`#E1E4E8`) |
 | `formStyle` | `PayriffCardFormStyle()`. Its `errorColor` and `errorTextStyle` also style the line under the Pay button; `showLabels = false` hides "Card holder" and "Card information". |
+| `applePayButton` | `PayriffApplePayButtonStyle()`: the Apple Pay button's type, theme, corner radius and height; `nil` corner radius and height take `buttonCornerRadius` and `buttonHeight` ([Apple Pay](#apple-pay)). |
+| `walletDividerText` | `nil`: "Or pay by card" in the view's language, between the Apple Pay button and the card form. A text you set replaces it in every language. |
+| `showWalletDivider` | `true`: the divider under the Apple Pay button. It shows only with the button. |
 
-The spacing is fixed: 24 pt between the parts, 8 pt above the error line, 20 pt between the badges and the secure line, and at least 24 pt above the footer. The secure line and the footer are 12 pt. Every font of the view scales with Dynamic Type. Colours you set are used as they are, so pass dynamic colours (system colours or `UIColor(dynamicProvider:)`) to follow dark mode. For a layout the style cannot give, [build your own screen](#build-your-own-screen).
+The spacing is fixed: 24 pt between the parts, 8 pt above the error line, 20 pt between the badges and the secure line, and at least 24 pt above the footer; with Apple Pay, 16 pt below its button and below the divider. The secure line and the footer are 12 pt. Every font of the view scales with Dynamic Type. Colours you set are used as they are, so pass dynamic colours (system colours or `UIColor(dynamicProvider:)`) to follow dark mode. For a layout the style cannot give, [build your own screen](#build-your-own-screen).
 
 ## Build your own screen
 
@@ -421,6 +427,74 @@ PayriffCardFormView(form, style: style)                     // SwiftUI
 
 Fonts scale with Dynamic Type and rows grow with them. Colours you set are used as they are, so pass dynamic colours (system colours or `UIColor(dynamicProvider:)`) to follow dark mode. A new style applies at once and keeps what the customer typed. The fields' VoiceOver labels stay "Card number", "Expiry date" and "Security code" even without titles.
 
+## Apple Pay
+
+Apple Pay pays the same order, with your own Apple Pay merchant ID. The customer's token goes to Payriff's Client API over the same pinned connection as cards (`POST /pay` with `method` `APPLE_PAY`), and 3-D Secure and the status check run as for cards. The result is a `PayriffResult` as usual.
+
+**Set up** (once, by you as the merchant):
+
+1. Create a merchant ID (`merchant.…`) in your Apple Developer account (Certificates, Identifiers & Profiles ▸ Identifiers ▸ Merchant IDs).
+2. Ask Payriff for a certificate signing request (CSR) for your merchant ID. Upload it to the merchant ID's **Apple Pay Payment Processing Certificate**, and send the certificate Apple issues back to Payriff. Payriff keeps the private key and decrypts your tokens with it.
+3. In Xcode, add the **Apple Pay** capability to your app target (Signing & Capabilities ▸ + Capability ▸ Apple Pay) and tick the merchant ID.
+4. Your server creates orders that accept Apple Pay: `APPLE_PAY` in the order's payment methods.
+
+Payriff's sandbox has no wallets: try Apple Pay in production, with real cards and real orders. On the simulator Apple Pay returns no payment data, so a payment fails with `WALLET_FAILED`.
+
+**Configure** the SDK with the merchant ID:
+
+```swift
+Payriff.configure(PayriffConfig(
+    publishableKey: "pr_pk_live_…",
+    applePay: PayriffApplePayConfig(
+        merchantIdentifier: "merchant.com.example.shop",
+        merchantName: "Example Shop"   // optional: the sheet's "Pay Example Shop" line
+    )
+))
+```
+
+The merchant name defaults to the order's merchant name, then your app's display name. An invalid merchant identifier (it must start with `merchant.`) does not break the configuration: `configure` logs `Invalid Apple Pay configuration: …`, Apple Pay stays off and cards work as usual.
+
+**In the payment view** the Apple Pay button appears above the card form, with "Or pay by card" under it, once the view has read the order and all of these hold: `applePay` is set and valid, the device is not compromised, the order is `CREATED` or `PENDING` and lists `APPLE_PAY` (`CARD` is not needed), and the device can pay with Apple Pay (Visa or Mastercard). Otherwise the view looks exactly as without Apple Pay. The sheet shows the order's amount in its currency (`10.50 AZN`), and the country of your region (`AZ` or `SA`). While a payment runs, by card or with Apple Pay, the form is locked, Pay shows its spinner and the Apple Pay button is dimmed. The result goes to `onResult`. A customer who closes the Apple Pay sheet without paying gets the view back, and nothing is reported. If the order does not accept cards, the line under Pay says so while the Apple Pay button stays usable.
+
+**The button** is Apple's own `PKPaymentButton`; only Apple may draw the Apple Pay mark, so these are the options (`PayriffPaymentViewStyle.applePayButton`, or `style:` of the standalone button):
+
+```swift
+var style = PayriffPaymentViewStyle()
+style.applePayButton = PayriffApplePayButtonStyle(type: .buy, theme: .black, cornerRadius: 12, height: 48)
+style.walletDividerText = "Or pay with a card"
+```
+
+| `PayriffApplePayButtonStyle` property | Default |
+|---|---|
+| `type` | `.plain` (the mark alone); `.buy`, `.checkout`, `.book`, `.donate`, `.order`, `.subscribe` |
+| `theme` | `.automatic` (black in light mode, white in dark mode); `.black`, `.white`, `.whiteOutline` |
+| `cornerRadius` | `nil`: the view's `buttonCornerRadius` (16), 16 for the standalone button. Negative counts as 0. |
+| `height` | `nil`: the view's `buttonHeight` (44), 44 for the standalone button. At least 40. |
+
+**On a screen of your own**, use the button alone: `PayriffApplePayButton` (UIKit) or `PayriffApplePayButtonView` (SwiftUI), next to `PayriffCardForm`. It reads the order when it appears, has no size until Apple Pay is offered, and tells you when it shows:
+
+```swift
+// SwiftUI
+PayriffApplePayButtonView(
+    orderId: order.orderId,
+    clientSecret: order.clientSecret,
+    style: PayriffApplePayButtonStyle(type: .buy),
+    onAvailabilityChange: { offersApplePay = $0 }
+) { result in
+    handle(result)
+}
+
+// UIKit
+let applePay = PayriffApplePayButton(orderId: order.orderId, clientSecret: order.clientSecret)
+applePay.onAvailabilityChange = { [weak self] available in self?.orLabel.isHidden = !available }
+applePay.onResult = { [weak self] result in self?.handle(result) }
+stackView.addArrangedSubview(applePay)
+```
+
+The standalone button reports a closed sheet as `.cancelled(payment, reason: .userClosed)`, with the order id and status `UNKNOWN`. After a result with a status it does not pay the order again.
+
+**How the sheet ends.** Once the customer authorizes, the sheet waits while the SDK pays the token. A final success shows success; a decline, a cancelled or unexpected status, or an error shows failure, and the SDK closes the sheet. When the bank asks for 3-D Secure, the sheet shows success and closes, then the 3-D Secure sheet opens. If no status is final 20 s after the authorization, the sheet shows success and closes, and the SDK keeps checking the status (up to 120 s); its result is what you get. As always, only `.success` means paid, and your server confirms the order ([Fulfil on your server](#fulfil-on-your-server)).
+
 ## Configuration
 
 `Payriff.configure(_:)` can be called again; the new configuration applies to later calls only. It never throws. A call made before `configure` fails with `NOT_CONFIGURED`. A missing or invalid publishable key is logged as a warning (`Invalid configuration: …`), and every call then fails with `INVALID_CONFIG`.
@@ -433,8 +507,9 @@ Fonts scale with Dynamic Type and rows grow with them. Colours you set are used 
 | `language` | `PayriffLanguage?` | `nil` | `.az`, `.en` or `.ru` for the payment view, the card form and the 3-D Secure sheet. `nil` uses the device language (`az*` → AZ, `ru*` → RU, otherwise EN). |
 | `enableLogging` | `Bool` | `false` | Emit log entries (see [Logging](#logging)). |
 | `allowCompromisedDevices` | `Bool` | `false` | `true` lets card payments run on a jailbroken or hooked test device, and the SDK only logs a warning that names what it found. **Debug builds only:** in any other build, such as one for the App Store or TestFlight, the SDK ignores it and logs a warning, and a compromised device is refused as with `false` ([Security](#security)). |
+| `applePay` | `PayriffApplePayConfig?` | `nil` | Apple Pay with your merchant ID (`merchant.…`) and an optional merchant name; `nil` never offers Apple Pay ([Apple Pay](#apple-pay)). |
 
-The look is set on the view itself: `PayriffPaymentViewStyle` for the payment view, `PayriffCardFormStyle` for the card form. `print(config)`, `debugPrint(config)` and `dump(config)` show the publishable key only as `pr_pk_live_***(<length>)`. `config.apiBaseURL` (read-only) is the API base URL of the configuration's region and environment.
+The look is set on the view itself: `PayriffPaymentViewStyle` for the payment view, `PayriffCardFormStyle` for the card form. `print(config)`, `debugPrint(config)` and `dump(config)` show the publishable key only as `pr_pk_live_***(<length>)`, and Apple Pay as its merchant identifier, which is not secret. `config.apiBaseURL` (read-only) is the API base URL of the configuration's region and environment.
 
 ### Regions
 
@@ -463,7 +538,7 @@ Payment outcomes are returned, never thrown, and every call completes with exact
 | `.pending(payment, reason:)` | `.notFinal`: still processing after 120 s, or the customer closed the 3-D Secure sheet before a final status. `.verificationFailed`: status polling stopped on an error. `.unexpectedStatus`: a final status such as `REFUNDED`. | Verify on your server before fulfilling. |
 | `.failed(error)` | The payment could not start or run: configuration, an invalid card form, an order that cannot be paid, a compromised device, or an error from Payriff. | Show `error.message`. `error.isFatal` means "create a new order"; otherwise the customer may try again. |
 
-`PayriffPayment` carries `orderId`, `status` (`PayriffPaymentStatus`), `rawStatus`, and the `amount` and `currency` from the order's status. `transactionId` and `originalOrderId` are part of the result shape shared by every Payriff SDK and are `nil` in the card flow; so is the `.cancelled` reason `.userClosed` and the `.pending` reason `.unverified`, which the card flow never returns.
+`PayriffPayment` carries `orderId`, `status` (`PayriffPaymentStatus`), `rawStatus`, and the `amount` and `currency` from the order's status. `transactionId` and `originalOrderId` are part of the result shape shared by every Payriff SDK and are `nil` in the card flow; so is the `.pending` reason `.unverified`, which the SDK never returns. The `.cancelled` reason `.userClosed` comes only from the standalone Apple Pay button, when the customer closes the Apple Pay sheet without paying ([Apple Pay](#apple-pay)).
 
 Helpers: `result.isSuccess`, `result.payment`, `result.error` and `result.type`; `PayriffPaymentStatus(rawStatus:)` parses a raw status; `Payriff.version`, `Payriff.isPaymentInProgress` and `Payriff.isDeviceCompromised` ([Security](#security)).
 
@@ -498,7 +573,7 @@ A pending result is not proof that nothing was paid. Before you let the customer
 | `NOT_CONFIGURED` | `configure` was not called. |
 | `INVALID_CONFIG` | `publishableKey` is missing or is not `pr_pk_live_…`. |
 | `INVALID_ORDER` | The order id is blank, or the client secret is not `pr_cs_…`. |
-| `PAYMENT_IN_PROGRESS` | Another card payment of the SDK is still running. |
+| `PAYMENT_IN_PROGRESS` | Another payment of the SDK, by card or with Apple Pay, is still running. |
 | `DEVICE_COMPROMISED` | The device is jailbroken, or a hooking tool such as Frida or, in an App Store or TestFlight build, a debugger was found, and `allowCompromisedDevices` is off or, outside debug builds, ignored ([Security](#security)). Nothing was sent. Not retryable and not fatal: the order can still be paid on another device. |
 | `VALIDATION_FAILED` | The card form is not valid; nothing was sent. `fields` lists the fields, and the form shows the errors. |
 | `ORDER_NOT_PAYABLE` | The order is not `CREATED` or `PENDING`, `CARD` is not one of its payment methods, or HTTP 400. |
@@ -509,6 +584,7 @@ A pending result is not proof that nothing was paid. Before you let the customer
 | `PAYMENT_FAILED` | Payriff refused the payment; `message` carries its reason. The customer may try again. |
 | `UNEXPECTED_RESPONSE` | Payriff answered with a next step the SDK cannot run safely, and the status was not final. |
 | `NETWORK_ERROR` | Offline, DNS, TLS or timeout. Retryable, except when Payriff's server certificate fails the SDK's certificate pinning: then `isRetryable` is `false`, the message is "Payriff's server certificate could not be verified." and nothing was sent ([Security](#security)). |
+| `WALLET_FAILED` | Apple Pay failed: its sheet could not be shown ("Apple Pay could not be shown. Check the merchant identifier and the Apple Pay capability."), or it returned no payment data, as on the simulator. Nothing was sent. Not retryable and not fatal: the order can still be paid by card. |
 | `UNKNOWN` | Anything else, for example the card could not be encrypted. Never retryable. |
 
 ## Logging
@@ -523,7 +599,7 @@ PayriffLogger.onLog = { entry in
 
 Each `PayriffLogEntry` has a `level` (`debug`, `info`, `warning`, `error`), a `message`, a `timestamp` and `formatted`, the `[Payriff] [LEVEL] message` line. Entries also go to the unified log (subsystem `com.payriff.sdk`): readable in debug builds, marked private in release builds. The handler can be called on any thread.
 
-- Logs never contain card data, the client secret, the publishable key, the encrypted card, `x-secret-key` or 3-D Secure form values.
+- Logs never contain card data, the client secret, the publishable key, the encrypted card, `x-secret-key`, 3-D Secure form values or the Apple Pay token. Apple Pay adds `Apple Pay offered: true|false (<reason>)` (`debug`, once per order) and `Apple Pay sheet: success|failure|closed`.
 - They do contain order ids, statuses, amounts and the paths of Payriff's API URLs. Keep them in your own diagnostics and do not forward `onLog` to third-party analytics or crash reporters.
 - URLs never show a user name, password, query or fragment. Only URLs of Payriff's API hosts (`api.payriff.com`, `sb-api.payriff.com` and `api.gccpay.sa`) show their path, and a path segment of 16 or more characters only as its first and last 4 characters (`https://api.payriff.com/api/v3/client/orders/7c9e…0ae7/pay`). Any other host, such as a bank's 3-D Secure page, shows as `https://host[:port]` only, and other schemes only as `<scheme>:…`. The same rule applies to the request and response details below and to the URLs in their bodies.
 - Debug builds also log every API request and response at `debug` level as pretty-printed JSON (`HTTP request` / `HTTP response`: method, URL, headers and body), with every secret shown only as `***(<length>)`. Release builds never log them.
@@ -532,7 +608,7 @@ Each `PayriffLogEntry` has a `level` (`debug`, `info`, `warning`, `error`), a `m
 
 - **Certificate pinning.** Every Client API call of the SDK (the order, pay, the 3-D Secure step and the status) to `api.payriff.com`, `sb-api.payriff.com` and `api.gccpay.sa` is pinned. The connection is accepted only when iOS trusts the certificate chain for the host (chain, expiry, host name) and a key of that chain is one of Payriff's pinned CA keys: the current Sectigo intermediate and roots of `*.payriff.com`, Google Trust Services' GTS Root R1 and R4 for `*.gccpay.sa`, and backup roots of other major CAs. They are CA keys, not the server's own key, so certificate renewals keep working. A certificate that fails, for example from a proxy such as Charles or Proxyman, fails the call with `NETWORK_ERROR` (`isRetryable` is `false`, "Payriff's server certificate could not be verified."), and nothing is sent. No setting turns pinning off, in any build. Debug builds log every request and response ([Logging](#logging)), so you do not need a proxy to see the traffic.
 - **Not pinned: the 3-D Secure pages.** They are the banks' own pages, so they load in the SDK's sheet with iOS's usual certificate checks.
-- **Device integrity.** Card payments are refused on a jailbroken device and when a hooking tool is loaded or running (Substrate, libhooker, ElleKit, Frida and the like). In App Store and TestFlight builds an attached debugger and `DYLD_INSERT_LIBRARIES` count too; Xcode uses both when it runs your app, so development is not blocked. The SDK checks when the payment view appears, when `confirmCardPayment` starts and right before the card is encrypted. `confirmCardPayment` then returns `.failed` with `DEVICE_COMPROMISED` and nothing is sent; the payment view says "Card payments aren't available on this device for security reasons", keeps Pay disabled, does not read the order and passes `DEVICE_COMPROMISED` to `onResult` once. `Payriff.retrieveOrder` is never blocked. `Payriff.isDeviceCompromised` lets you decide early, for example to offer another payment method. Nothing is checked on the simulator or on a Mac. The checks run on the device and stop the common tools; a determined attacker can get past them.
+- **Device integrity.** Card payments are refused on a jailbroken device and when a hooking tool is loaded or running (Substrate, libhooker, ElleKit, Frida and the like). In App Store and TestFlight builds an attached debugger and `DYLD_INSERT_LIBRARIES` count too; Xcode uses both when it runs your app, so development is not blocked. The SDK checks when the payment view appears, when `confirmCardPayment` starts and right before the card is encrypted; for Apple Pay, when the view or the button appears, on the tap and right before the token is sent. A compromised device is not offered Apple Pay. `confirmCardPayment` then returns `.failed` with `DEVICE_COMPROMISED` and nothing is sent; the payment view says "Card payments aren't available on this device for security reasons", keeps Pay disabled, does not read the order and passes `DEVICE_COMPROMISED` to `onResult` once. `Payriff.retrieveOrder` is never blocked. `Payriff.isDeviceCompromised` lets you decide early, for example to offer another payment method. Nothing is checked on the simulator or on a Mac. The checks run on the device and stop the common tools; a determined attacker can get past them.
 - **Opting out for development.** On a jailbroken test device, set `allowCompromisedDevices`. The SDK then only logs a warning that names what it found, such as `jailbreak files` or `Frida` (turn on `enableLogging` to see it). It works only in debug builds, when the SDK is compiled with the `DEBUG` condition, which follows your app's build configuration with Swift Package Manager and CocoaPods. In any other build, such as a Release build for the App Store or TestFlight, the SDK ignores it: a compromised device is refused as with `false`, and a warning says `allowCompromisedDevices is ignored outside debug builds`. So a setting left on can never reach your customers. Still keep it behind `#if DEBUG`:
 
   ```swift
@@ -552,7 +628,7 @@ Each `PayriffLogEntry` has a `level` (`debug`, `info`, `warning`, `error`), a `m
 
 ## Platform notes
 
-- **No Info.plist entries are needed.** Bank-app links from 3-D Secure pages are handed to iOS with `UIApplication.open`.
+- **No Info.plist entries are needed.** Bank-app links from 3-D Secure pages are handed to iOS with `UIApplication.open`. Apple Pay needs the Apple Pay capability (an entitlement), not an Info.plist entry.
 - **Presenter.** Without `from:`, the 3-D Secure sheet is presented from the top-most view controller of the form's window. `PayriffPaymentView.presenter` does the same for the payment view.
 - **One payment at a time.** A second call while a payment runs returns `.failed` with `PAYMENT_IN_PROGRESS`.
 - **The 3-D Secure sheet** has a grabber, the localized title and a close button (a Liquid Glass button on iOS 26 and later), a native loader instead of a progress bar, and no address bar. Bank pages sit 16 pt from the sides and 12 pt from the top and bottom on a white backdrop. There is no zoom, rubber-band scrolling or link preview. JavaScript `alert`, `confirm` and `prompt` of bank pages are answered at once with their default. A swipe down never dismisses the sheet by itself: it runs the close path. While the status is checked, the close button is disabled.
@@ -566,6 +642,7 @@ Each `PayriffLogEntry` has a `level` (`debug`, `info`, `warning`, `error`), a `m
 - **Sandbox host.** `https://sb-api.payriff.com` is provisional until Payriff confirms the sandbox host.
 - **No Saudi sandbox.** Region `sa` has no sandbox: `environment: .sandbox` pays on `https://api.gccpay.sa`, in production, and charges real cards ([Regions](#regions)).
 - **Process death.** If iOS terminates the app during a payment, the pending `confirmCardPayment` call is gone; reconcile the order on your server.
+- **Apple Pay testing.** Payriff's sandbox has no wallets, and the simulator's Apple Pay returns no payment data (`WALLET_FAILED`): test Apple Pay on a device, in production.
 
 ## Example app
 
@@ -577,7 +654,9 @@ Each `PayriffLogEntry` has a `level` (`debug`, `info`, `warning`, `error`), a `m
    cp Example/Config/Secrets.example.xcconfig Example/Config/Secrets.xcconfig
    ```
 
-   `Secrets.xcconfig` is git-ignored and only **Debug** builds read it. Its values reach the app through Info.plist. Besides `PAYRIFF_PUBLISHABLE_KEY` it may set `PAYRIFF_ENVIRONMENT` (`sandbox` or `production`) and `PAYRIFF_REGION` (`az` or `sa`); without them the app uses `sandbox` and `az` from `Example/Config/Example.xcconfig`. Region `sa` has no sandbox: its payments go to production and charge real cards. Payriff only accepts apps it knows: ask Payriff to allow the bundle id `com.payriff.example.ios` for your publishable key.
+   `Secrets.xcconfig` is git-ignored and only **Debug** builds read it. Its values reach the app through Info.plist. Besides `PAYRIFF_PUBLISHABLE_KEY` it may set `PAYRIFF_ENVIRONMENT` (`sandbox` or `production`), `PAYRIFF_REGION` (`az` or `sa`) and `PAYRIFF_APPLE_PAY_MERCHANT_ID`; without them the app uses `sandbox`, `az` and no Apple Pay from `Example/Config/Example.xcconfig`. Region `sa` has no sandbox: its payments go to production and charge real cards. Payriff only accepts apps it knows: ask Payriff to allow the bundle id `com.payriff.example.ios` for your publishable key.
+
+   **Apple Pay** (optional): set `PAYRIFF_APPLE_PAY_MERCHANT_ID = merchant.…` to your merchant ID; the app passes it to `PayriffConfig.applePay`. The example target has no Apple Pay capability, because signing fails for a team without such a merchant ID. To try Apple Pay, select your own team, then in Xcode open the `PayriffExample` target ▸ Signing & Capabilities ▸ **+ Capability** ▸ **Apple Pay**, and tick the same merchant ID (Xcode adds `com.apple.developer.in-app-payments` to an entitlements file). Do not commit that change. Without the capability, a tap on the Apple Pay button ends with `WALLET_FAILED` ("Apple Pay could not be shown…"). Apple Pay runs only in production, on a device, with real cards ([Apple Pay](#apple-pay)).
 
 2. Create an order on your server ([Quick start](#quick-start)) and copy its `orderId` and `clientSecret`.
 
@@ -605,6 +684,8 @@ Debug builds also write the SDK log to `Documents/payriff-sdk.log` in the app's 
 | `DEVICE_COMPROMISED` on a test device | The device is jailbroken, a hooking tool such as Frida runs, or a debugger is attached to an App Store or TestFlight build. Turn on `enableLogging` to see which signal matched. For development, set `allowCompromisedDevices` and run a debug build ([Security](#security)). |
 | `DEVICE_COMPROMISED` although `allowCompromisedDevices` is on | The setting works only in debug builds. A Release build (App Store, TestFlight, ad hoc) ignores it and logs `allowCompromisedDevices is ignored outside debug builds`. Run the Debug configuration on the test device. |
 | The payment view's Pay button stays disabled | The order is still loading, cannot be paid by card or did not load (the line under the button says why), the form is not complete, or card payments are refused on this device ([Security](#security)). |
+| No Apple Pay button | `PayriffConfig.applePay` is not set or not valid (see the `Invalid Apple Pay configuration` warning), the order does not list `APPLE_PAY` or is not `CREATED`/`PENDING`, the device is compromised, or it has no Visa or Mastercard in Wallet. With `enableLogging`, the `Apple Pay offered: false (…)` line names the reason. |
+| `WALLET_FAILED`: "Apple Pay could not be shown…" | The app has no Apple Pay capability, or it has another merchant ID than `PayriffConfig.applePay`. |
 | Need more detail | Set `enableLogging: true` and read `PayriffLogger.onLog` or the Xcode console. |
 
 ## Support

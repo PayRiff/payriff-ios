@@ -12,11 +12,14 @@ import Foundation
 /// let result = await Payriff.confirmCardPayment(form, orderId: orderId, clientSecret: clientSecret)
 /// ```
 ///
+/// With ``PayriffConfig/applePay`` set, ``PayriffPaymentView`` also offers Apple Pay, and
+/// ``PayriffApplePayButton`` is the Apple Pay button alone.
+///
 /// All members run on the main actor.
 @MainActor
 public enum Payriff {
     /// The SDK version.
-    public static let version = "1.0.0-rc.2"
+    public static let version = "1.0.0-rc.3"
 
     /// The configuration set by ``configure(_:)``.
     static private(set) var configuration: PayriffConfig?
@@ -42,6 +45,11 @@ public enum Payriff {
         var isDebugBuild: Bool
         /// The device integrity signals that match now (CONTRACT §16.16, ``DeviceIntegrity``).
         var deviceSignals: @Sendable () -> [DeviceIntegritySignal]
+        /// Apple Pay on this device (CONTRACT §17.3, §17.6): PassKit; tests use fakes.
+        var applePay: any ApplePayPlatform
+        /// The app's display name, the last choice for the merchant name of the Apple Pay sheet
+        /// (CONTRACT §17.4).
+        var appName: @Sendable () -> String?
 
         static let live = Services(
             transport: URLSessionTransport.shared,
@@ -49,7 +57,9 @@ public enum Payriff {
             deviceLanguage: { PayriffLanguage.device },
             clientAppId: { ClientAppID.current },
             isDebugBuild: compiledForDebug,
-            deviceSignals: { DeviceIntegrity.shared.signals() }
+            deviceSignals: { DeviceIntegrity.shared.signals() },
+            applePay: PassKitApplePay(),
+            appName: { AppDisplayName.current }
         )
 
         private static var compiledForDebug: Bool {
@@ -73,13 +83,20 @@ public enum Payriff {
     /// ``PayriffRegion/sa`` with ``PayriffEnvironment/sandbox`` logs a warning that payments go to
     /// production, because there is no Saudi sandbox.
     ///
+    /// An invalid ``PayriffConfig/applePay`` does not make the configuration invalid: a warning
+    /// (`Invalid Apple Pay configuration: …`) says why, Apple Pay stays off, and card payments work
+    /// as usual.
+    ///
     /// - Parameter config: The configuration.
     public static func configure(_ config: PayriffConfig) {
         configuration = config
         PayriffLogger.isEnabled = config.enableLogging
-        Log.info("Configured Payriff \(version): environment=\(config.environment.rawValue) region=\(config.region.rawValue) publishableKey=\(ResponseParser.nonBlank(config.publishableKey) == nil ? "none" : "set") language=\(config.language?.rawValue ?? "device")")
+        Log.info("Configured Payriff \(version): environment=\(config.environment.rawValue) region=\(config.region.rawValue) publishableKey=\(ResponseParser.nonBlank(config.publishableKey) == nil ? "none" : "set") language=\(config.language?.rawValue ?? "device") applePay=\(config.applePay?.describedValue ?? "none")")
         if case .failure(let problem) = ClientCredentials.publishableKey(config.publishableKey) {
             Log.warning("Invalid configuration: \(problem.message)")
+        }
+        if case .failure(let problem)? = config.applePay?.validatedMerchantIdentifier {
+            Log.warning("Invalid Apple Pay configuration: \(problem.reason)")
         }
         if let warning = ClientAPIHost.sandboxWarning(region: config.region, environment: config.environment) {
             Log.warning(warning)
@@ -100,6 +117,7 @@ public enum Payriff {
     static func reset() {
         configuration = nil
         activeCardFlow = nil
+        activeApplePayPayment = nil
         services = .live
         PayriffLogger.isEnabled = false
     }

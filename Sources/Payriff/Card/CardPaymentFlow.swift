@@ -33,6 +33,11 @@ protocol CardFlowUI: AnyObject {
 /// `nextAction` (3-D Secure in the sheet or in hidden web views), then resolve the status.
 /// ``run()`` returns exactly one result.
 ///
+/// It also pays a wallet's token (CONTRACT §17.6, §17.7): check the device, `POST /pay` with the
+/// token and no `x-secret-key`, then the same `nextAction` and status polling. The order was read
+/// when the wallet was offered, so it is not read again; ``willPresentThreeDSSheet`` lets the
+/// wallet's own sheet go away before the 3DS sheet opens.
+///
 /// While the 3DS sheet is up, the flow is the sheet's ``SheetFlowHandling`` and decides its
 /// navigations with ``ThreeDSNavigator`` (CONTRACT §16.8).
 @MainActor
@@ -44,8 +49,9 @@ final class CardPaymentFlow: SheetFlowHandling {
         var encrypt: @Sendable (CardDetails) throws -> EncryptedCard
         /// A new idempotency key per pay attempt.
         var makeIdempotencyKey: @Sendable () -> String
-        /// The device integrity check right before the card is encrypted (CONTRACT §16.16): an
-        /// error ends the payment with it. It has no default, so no flow runs without it.
+        /// The device integrity check right before the card is encrypted, or before a wallet's
+        /// token is sent (CONTRACT §16.16, §17.11): an error ends the payment with it. It has no
+        /// default, so no flow runs without it.
         var checkDevice: @MainActor @Sendable () -> PayriffError?
 
         init(
@@ -100,10 +106,32 @@ final class CardPaymentFlow: SheetFlowHandling {
     let orderId: String
     /// The lower-cased API host, which identifies gateway callbacks.
     let apiHost: String
+    /// What the flow pays with: the card of the SDK's form, or a wallet's token.
+    let method: PaymentMethod
+
+    /// What a payment pays with.
+    enum PaymentMethod: Equatable, Sendable {
+        case card
+        case wallet(WalletMethod)
+
+        /// The payment's name in logs.
+        var displayName: String {
+            switch self {
+            case .card: return "Card"
+            case .wallet(let wallet): return wallet.displayName
+            }
+        }
+    }
+
+    /// Runs once, right before the 3DS sheet is presented. A wallet payment completes and
+    /// dismisses the wallet's sheet here (CONTRACT §17.6).
+    var willPresentThreeDSSheet: (@MainActor () async -> Void)?
 
     /// The card until it is encrypted; dropped right after the encryption attempt, so the flow
     /// does not keep the plaintext through 3-D Secure and status polling (CONTRACT §16.5).
     private var card: CardDetails?
+    /// A wallet's token until `/pay` answered; dropped then, like the card.
+    private var walletToken: WalletToken?
     private let dependencies: Dependencies
     private let ui: any CardFlowUI
 
@@ -128,7 +156,19 @@ final class CardPaymentFlow: SheetFlowHandling {
 
     init(orderId: String, card: CardDetails, apiHost: String, dependencies: Dependencies, ui: any CardFlowUI) {
         self.orderId = orderId
+        self.method = .card
         self.card = card
+        self.apiHost = apiHost.lowercased()
+        self.dependencies = dependencies
+        self.ui = ui
+        self.navigator = ThreeDSNavigator(apiHost: apiHost)
+    }
+
+    /// A flow that pays a wallet's authorized token (CONTRACT §17.6, §17.7).
+    init(orderId: String, wallet token: WalletToken, apiHost: String, dependencies: Dependencies, ui: any CardFlowUI) {
+        self.orderId = orderId
+        self.method = .wallet(token.method)
+        self.walletToken = token
         self.apiHost = apiHost.lowercased()
         self.dependencies = dependencies
         self.ui = ui
@@ -137,15 +177,20 @@ final class CardPaymentFlow: SheetFlowHandling {
 
     /// Runs the payment to its result.
     func run() async -> PayriffResult {
-        let result = await confirm()
-        // Also when the flow ended before encrypting (order not payable, network error).
+        let result: PayriffResult
+        switch method {
+        case .card: result = await confirm()
+        case .wallet: result = await confirmWallet()
+        }
+        // Also when the flow ended before encrypting or sending (order not payable, network error).
         card = nil
+        walletToken = nil
         stopMethodFramesIfNeeded()
         statusPoll?.cancel()
         statusPoll = nil
         await dismissSheetIfNeeded()
         sheetState = .none
-        Log.info("Card payment finished: \(result.type)\(result.payment.map { " order=\($0.orderId) status=\($0.status.rawValue)" } ?? "")\(result.error.map { " error=\($0.code.rawValue)" } ?? "")")
+        Log.info("\(method.displayName) payment finished: \(result.type)\(result.payment.map { " order=\($0.orderId) status=\($0.status.rawValue)" } ?? "")\(result.error.map { " error=\($0.code.rawValue)" } ?? "")")
         return result
     }
 
@@ -153,6 +198,34 @@ final class CardPaymentFlow: SheetFlowHandling {
 
     /// Whether the flow still holds the plaintext card (tests).
     var holdsCardDetails: Bool { card != nil }
+
+    /// Whether the flow still holds a wallet's token (tests).
+    var holdsWalletToken: Bool { walletToken != nil }
+
+    /// A wallet's token (CONTRACT §17.6 steps 1–3): the device is checked right before
+    /// `POST /pay` (CONTRACT §17.11), then the token goes out exactly as the wallet returned it,
+    /// with a new idempotency key, and `nextAction` runs as for cards.
+    private func confirmWallet() async -> PayriffResult {
+        guard let token = walletToken else {
+            return .failed(.walletFailed(ApplePayPayment.missingTokenMessage))
+        }
+        Log.info("\(method.displayName) payment for order \(orderId): sending the token.")
+        if let refusal = dependencies.checkDevice() {
+            walletToken = nil
+            return .failed(refusal)
+        }
+        let response = await client.pay(orderId, wallet: token, idempotencyKey: dependencies.makeIdempotencyKey())
+        walletToken = nil
+        let action: CardNextAction
+        switch response {
+        case .failure(let error):
+            return .failed(error)
+        case .success(let next):
+            action = next
+        }
+        Log.info("POST /pay -> \(action)")
+        return await runNextAction(action)
+    }
 
     private func confirm() async -> PayriffResult {
         Log.info("Card payment for order \(orderId): loading the order.")
@@ -381,7 +454,7 @@ final class CardPaymentFlow: SheetFlowHandling {
     }
 
     /// The single check of a close: a final status maps, anything else is `pending(notFinal)`,
-    /// because the card was already submitted (CONTRACT §16.8).
+    /// because the card or the wallet's token was already submitted (CONTRACT §16.8).
     private func closeCheckResult() async -> PayriffResult {
         switch await client.status(orderId) {
         case .success(let snapshot):
@@ -420,6 +493,11 @@ final class CardPaymentFlow: SheetFlowHandling {
     // MARK: - 3DS sheet (CONTRACT §16.8)
 
     private func runSheet(_ request: URLRequest) async -> PayriffResult {
+        // A wallet's own sheet goes away first (CONTRACT §17.6).
+        if let prepare = willPresentThreeDSSheet {
+            willPresentThreeDSSheet = nil
+            await prepare()
+        }
         navigator = ThreeDSNavigator(apiHost: apiHost)
         initialSheetRequest = request
         hasCommittedPage = false

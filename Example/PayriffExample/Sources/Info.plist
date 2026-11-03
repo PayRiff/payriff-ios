@@ -48,5 +48,7 @@
 	<string>$(PAYRIFF_ENVIRONMENT)</string>
 	<key>PayriffRegion</key>
 	<string>$(PAYRIFF_REGION)</string>
+	<key>PayriffApplePayMerchantId</key>
+	<string>$(PAYRIFF_APPLE_PAY_MERCHANT_ID)</string>
 </dict>
 </plist>

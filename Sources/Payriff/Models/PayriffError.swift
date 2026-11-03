@@ -2,8 +2,8 @@ import Foundation
 
 /// An error reported by the SDK.
 ///
-/// ``Payriff/retrieveOrder(orderId:clientSecret:)`` throws it, and a card payment that cannot
-/// start or run completes with ``PayriffResult/failed(_:)``. The ``code`` is stable and shared
+/// ``Payriff/retrieveOrder(orderId:clientSecret:)`` throws it, and a card or Apple Pay payment that
+/// cannot start or run completes with ``PayriffResult/failed(_:)``. The ``code`` is stable and shared
 /// by all Payriff SDKs; ``message`` is human-readable English text.
 public struct PayriffError: Error, Sendable, Hashable, LocalizedError, CustomStringConvertible {
     /// A stable, machine-readable error code.
@@ -14,7 +14,7 @@ public struct PayriffError: Error, Sendable, Hashable, LocalizedError, CustomStr
         case invalidConfig = "INVALID_CONFIG"
         /// The order id is blank, or the client secret is not `pr_cs_…`; the message names the field.
         case invalidOrder = "INVALID_ORDER"
-        /// Another card payment of this SDK is still running.
+        /// Another payment of this SDK, by card or with Apple Pay, is still running.
         case paymentInProgress = "PAYMENT_IN_PROGRESS"
         /// Payriff rejected the publishable key or this app (HTTP 401). Fatal: create a new order.
         case unauthorized = "UNAUTHORIZED"
@@ -49,6 +49,10 @@ public struct PayriffError: Error, Sendable, Hashable, LocalizedError, CustomStr
         /// Nothing was sent. Not retryable and not fatal: the order can still be paid on another
         /// device.
         case deviceCompromised = "DEVICE_COMPROMISED"
+        /// Apple Pay failed (CONTRACT §17.11): its sheet could not be shown, for example without
+        /// the Apple Pay capability or with another merchant identifier, or it returned no payment
+        /// data. Nothing was sent. Not retryable and not fatal: the order may still be paid by card.
+        case walletFailed = "WALLET_FAILED"
         /// Anything else. Never retryable.
         case unknown = "UNKNOWN"
     }
@@ -184,14 +188,19 @@ extension PayriffError {
 
     static let paymentInProgress = PayriffError(
         code: .paymentInProgress,
-        message: "Another Payriff card payment is still running."
+        message: "Another Payriff payment is already running."
     )
 
-    /// A compromised device (CONTRACT §16.16): not retryable, not fatal.
+    /// A compromised device (CONTRACT §16.16, §17.11): not retryable, not fatal.
     static let deviceCompromised = PayriffError(
         code: .deviceCompromised,
         message: "Card payments are not available on this device."
     )
+
+    /// `WALLET_FAILED` (CONTRACT §17.11): not retryable, not fatal.
+    static func walletFailed(_ message: String) -> PayriffError {
+        PayriffError(code: .walletFailed, message: message)
+    }
 
     static func network(_ message: String, cause: (any Error)? = nil) -> PayriffError {
         PayriffError(code: .networkError, message: message, isRetryable: true, cause: cause)

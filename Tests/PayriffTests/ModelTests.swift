@@ -72,7 +72,7 @@ struct ModelTests {
     @Test("Helpers: version, API base URL, status parsing and result accessors")
     @MainActor
     func helperNames() {
-        #expect(Payriff.version == "1.0.0-rc.2")
+        #expect(Payriff.version == "1.0.0-rc.3")
         #expect(PayriffConfig(environment: .sandbox).apiBaseURL == URL(string: "https://sb-api.payriff.com"))
         #expect(PayriffConfig(region: .sa).apiBaseURL == URL(string: "https://api.gccpay.sa"))
         #expect(PayriffPaymentStatus(rawStatus: "settled") == .approved)
@@ -118,7 +118,7 @@ struct ModelTests {
             "NOT_CONFIGURED", "INVALID_CONFIG", "INVALID_ORDER", "PAYMENT_IN_PROGRESS",
             "UNAUTHORIZED", "RATE_LIMITED", "NETWORK_ERROR", "UNKNOWN",
             "VALIDATION_FAILED", "SESSION_EXPIRED", "ORDER_NOT_PAYABLE", "INVALID_REQUEST", "PAYMENT_FAILED",
-            "UNEXPECTED_RESPONSE", "DEVICE_COMPROMISED",
+            "UNEXPECTED_RESPONSE", "DEVICE_COMPROMISED", "WALLET_FAILED",
         ])
         // isFatal and fields take part in equality and the description; the result JSON keeps its shape.
         let fatal = PayriffError(code: .sessionExpired, message: "gone", httpStatus: 404, isFatal: true)

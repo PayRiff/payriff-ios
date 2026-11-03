@@ -4,10 +4,11 @@ extension Payriff {
     /// The running card payment; non-`nil` from `confirmCardPayment` until its result.
     static var activeCardFlow: CardPaymentFlow?
 
-    /// Whether a card payment (``confirmCardPayment(_:orderId:clientSecret:from:)``) is running.
-    /// While it is, another one fails with `PAYMENT_IN_PROGRESS`.
+    /// Whether a payment is running: a card payment
+    /// (``confirmCardPayment(_:orderId:clientSecret:from:)``) or an Apple Pay payment, from its
+    /// tap until its result. While one is, another one fails with `PAYMENT_IN_PROGRESS`.
     public static var isPaymentInProgress: Bool {
-        activeCardFlow != nil
+        activeCardFlow != nil || activeApplePayPayment != nil
     }
 
     /// Looks up an order with the publishable key and the order's client secret
@@ -29,7 +30,7 @@ extension Payriff {
         return try await context.client.order(context.orderId).get()
     }
 
-    /// Everything a card call needs, validated (CONTRACT §16.2, §16.3).
+    /// Everything a card or Apple Pay call needs, validated (CONTRACT §16.2, §16.3).
     struct CardContext: Sendable {
         let orderId: String
         let client: ClientAPIClient

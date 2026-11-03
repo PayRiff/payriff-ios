@@ -359,8 +359,10 @@ struct SourceGuardTests {
         #expect(podspec.contains("s.version           = '\(Payriff.version)'"))
         #expect(podspec.contains("s.ios.deployment_target = '16.0'"))
         let changelog = try String(contentsOf: root.appendingPathComponent("CHANGELOG.md"), encoding: .utf8)
-        let lines = changelog.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
-        #expect(lines.first?.hasPrefix("## [\(Payriff.version)] - ") == true, "the newest CHANGELOG entry is this version")
+        // An "Unreleased" section may come first; the newest released entry is this version.
+        let versions = changelog.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
+            .filter { $0.hasPrefix("## [") && $0 != "## [Unreleased]" }
+        #expect(versions.first?.hasPrefix("## [\(Payriff.version)] - ") == true, "the newest CHANGELOG entry is this version")
     }
 
     @Test("The privacy manifest ships with the package")

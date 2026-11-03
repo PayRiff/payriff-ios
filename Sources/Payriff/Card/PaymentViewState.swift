@@ -1,8 +1,9 @@
 import Foundation
 
 /// The state of ``PayriffPaymentView`` and the rules that turn it into what the view shows
-/// (CONTRACT §16.14, §16.16): the Pay button's text and whether it is enabled, and the error line
-/// under it. Free of UIKit, so `swift test` checks the rules on a Mac.
+/// (CONTRACT §16.14, §16.16, §17.9): the Pay button's text and whether it is enabled, the error
+/// line under it, and the Apple Pay button. Free of UIKit, so `swift test` checks the rules on a
+/// Mac.
 struct PaymentViewState: Equatable {
     /// The order, as `retrieveOrder` described it when the view appeared.
     enum Order: Equatable {
@@ -38,6 +39,9 @@ struct PaymentViewState: Equatable {
     private(set) var deviceRefusal: PayriffError?
     /// Whether `DEVICE_COMPROMISED` was reported through `onResult`; it is reported once.
     private(set) var reportedDeviceRefusal = false
+    /// The Apple Pay sheet's request, once Apple Pay is offered for the loaded order (CONTRACT
+    /// §17.3); `nil` while it is not, or not decided yet.
+    var applePayRequest: ApplePayRequest?
 
     init(strings: CardStrings) {
         self.strings = strings
@@ -69,6 +73,19 @@ struct PaymentViewState: Equatable {
         return isFormComplete && !isPaying
     }
 
+    /// Whether the Apple Pay button shows: Apple Pay is offered for the order (CONTRACT §17.3) and
+    /// the device was not refused.
+    var isApplePayOffered: Bool {
+        applePayRequest != nil && deviceRefusal == nil
+    }
+
+    /// Whether the Apple Pay button can be tapped: it shows, the order was not paid from this view
+    /// and can still be paid, and no payment runs (CONTRACT §17.9). The card form need not be
+    /// complete, and the order need not accept cards. Otherwise the button is at 50% opacity.
+    var isApplePayEnabled: Bool {
+        isApplePayOffered && !isFinished && paymentError == nil && !isPaying
+    }
+
     /// The error line under the button: `view.deviceNotSupported` on a compromised device, else
     /// why the order cannot be paid (`retrieveOrder`'s error message, `view.notPayable` in the
     /// view's language for an order that loaded but cannot be paid by card, or the error that
@@ -98,11 +115,13 @@ struct PaymentViewState: Equatable {
         }
     }
 
-    /// The order is about to be loaded: the button waits for it, and the error line goes.
+    /// The order is about to be loaded: the button waits for it, the error line goes, and Apple Pay
+    /// waits for the order too.
     mutating func orderWillLoad() {
         order = .loading
         isFinished = false
         paymentError = nil
+        applePayRequest = nil
     }
 
     /// The view now pays another order; a fatal error or a device refusal of the previous one does
@@ -142,18 +161,26 @@ struct PaymentViewState: Equatable {
         }
     }
 
-    /// Pay was tapped.
+    /// Pay or the Apple Pay button was tapped.
     mutating func paymentWillStart() {
         isPaying = true
     }
 
-    /// Takes the payment's result, which the view then passes to `onResult`.
+    /// The customer closed the Apple Pay sheet without paying: nothing is reported, and the view
+    /// stays as it was (CONTRACT §17.8).
+    mutating func paymentWasClosed() {
+        isPaying = false
+    }
+
+    /// Takes the payment's result, by card or with Apple Pay, which the view then passes to
+    /// `onResult`.
     ///
     /// A result with a status (success, declined, cancelled, pending) ends the view's payments. A
     /// fatal error or `ORDER_NOT_PAYABLE` means the order cannot be paid any more: its message
-    /// goes under the button. `DEVICE_COMPROMISED` refuses the device as when the view appears.
-    /// Any other failure (an invalid form, a payment Payriff refused, a network error) leaves Pay
-    /// as it was, so the customer can try again.
+    /// goes under the button. `DEVICE_COMPROMISED` refuses the device as when the view appears,
+    /// and hides the Apple Pay button. Any other failure (an invalid form, a payment Payriff
+    /// refused, a network error, `WALLET_FAILED`) leaves Pay and the Apple Pay button as they were,
+    /// so the customer can try again.
     mutating func paymentDidFinish(_ result: PayriffResult) {
         isPaying = false
         guard case .failed(let error) = result else {
@@ -180,19 +207,10 @@ struct PaymentViewState: Equatable {
     }
 
     /// An amount as on Payriff's payment page: two decimals and `.` as the separator, without
-    /// grouping (`1.02`, `10.50`, `1234.00`). Rounded half up to the cent.
+    /// grouping (`1.02`, `10.50`, `1234.00`). Rounded half up to the cent, in decimal arithmetic;
+    /// the wallets show the same text (``PaymentAmount``).
     static func amountText(_ amount: Decimal) -> String {
-        var value = amount
-        var rounded = Decimal()
-        NSDecimalRound(&rounded, &value, 2, .plain)
-        let formatter = NumberFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.numberStyle = .decimal
-        formatter.usesGroupingSeparator = false
-        formatter.minimumFractionDigits = 2
-        formatter.maximumFractionDigits = 2
-        formatter.minimumIntegerDigits = 1
-        return formatter.string(from: rounded as NSDecimalNumber) ?? "\(rounded)"
+        PaymentAmount.text(amount)
     }
 
     /// `text` without surrounding white space, or `nil` when it is `nil` or blank (CONTRACT §16.14).

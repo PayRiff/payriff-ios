@@ -1,6 +1,7 @@
 import Foundation
 
-/// The outcome of ``Payriff/confirmCardPayment(_:orderId:clientSecret:from:)``.
+/// The outcome of ``Payriff/confirmCardPayment(_:orderId:clientSecret:from:)``, of
+/// ``PayriffPaymentView`` and of the Apple Pay buttons.
 ///
 /// Payment outcomes are returned, never thrown, and every call completes with exactly one
 /// result. The result drives your UI only: fulfil an order after your backend has confirmed
@@ -21,12 +22,14 @@ public enum PayriffResult: Sendable, Hashable {
     case success(PayriffPayment)
     /// The order status is `DECLINED`.
     case declined(PayriffPayment)
-    /// The order was cancelled or expired (status `CANCELED`, `EXPIRED` or `PREAUTH_EXPIRED`).
-    /// Closing the 3-D Secure sheet never gives this result: the card was already submitted, so
-    /// a non-final status is ``pending(_:reason:)``.
+    /// The order was cancelled or expired (status `CANCELED`, `EXPIRED` or `PREAUTH_EXPIRED`), or
+    /// the customer closed the Apple Pay sheet of ``PayriffApplePayButton`` without paying
+    /// (``PayriffCancelReason/userClosed``). Closing the 3-D Secure sheet never gives this result:
+    /// the card or the Apple Pay token was already submitted, so a non-final status is
+    /// ``pending(_:reason:)``.
     ///
     /// The payment is optional for parity with the other Payriff SDKs' result shape
-    /// (CONTRACT §5); the card flow always sets it.
+    /// (CONTRACT §5); the SDK always sets it.
     case cancelled(PayriffPayment?, reason: PayriffCancelReason)
     /// The final status could not be confirmed. Verify the order on your backend.
     case pending(PayriffPayment, reason: PayriffPendingReason)
@@ -93,9 +96,10 @@ public enum PayriffResult: Sendable, Hashable {
 
 /// Why a payment ended as ``PayriffResult/cancelled(_:reason:)``.
 public enum PayriffCancelReason: String, Sendable, Hashable, Codable, CaseIterable {
-    /// The customer closed the payment before paying. Part of the result shape shared by every
-    /// Payriff SDK (CONTRACT §5); the card flow never returns it, because a close of the 3-D
-    /// Secure sheet happens after the card was submitted.
+    /// The customer closed the payment before paying: ``PayriffApplePayButton`` returns it when
+    /// the Apple Pay sheet is closed without paying (CONTRACT §17.8), with the order id and the
+    /// status ``PayriffPaymentStatus/unknown``. The card flow never returns it, because a close of
+    /// the 3-D Secure sheet happens after the card was submitted.
     case userClosed
     /// The order status is `CANCELED`.
     case canceled

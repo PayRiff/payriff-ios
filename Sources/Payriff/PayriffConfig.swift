@@ -30,7 +30,8 @@ public enum PayriffRegion: String, Sendable, Hashable, Codable, CaseIterable {
 /// the form itself (``PayriffCardForm/style``).
 ///
 /// The textual representations (`description`, `debugDescription` and the mirror used by
-/// `dump`) show the publishable key only as its `pr_pk_live_` prefix and length.
+/// `dump`) show the publishable key only as its `pr_pk_live_` prefix and length, and Apple Pay as
+/// its merchant identifier, which is not secret.
 public struct PayriffConfig: Sendable {
     /// The publishable key (`pr_pk_live_…`) of your Payriff application (CONTRACT §16.2).
     ///
@@ -77,6 +78,15 @@ public struct PayriffConfig: Sendable {
     /// never reach your customers.
     public var allowCompromisedDevices: Bool
 
+    /// Apple Pay (CONTRACT §17.2). `nil`, the default, never offers Apple Pay.
+    ///
+    /// With a merchant identifier, ``PayriffPaymentView`` shows the Apple Pay button above the
+    /// card form when the order accepts Apple Pay (`APPLE_PAY` in its payment methods) and the
+    /// device can pay with it; ``PayriffApplePayButton`` is the button alone. Your app needs the
+    /// Apple Pay capability with the same merchant ID. An invalid merchant identifier keeps Apple
+    /// Pay off, and ``Payriff/configure(_:)`` logs a warning; card payments are unaffected.
+    public var applePay: PayriffApplePayConfig?
+
     /// The API base URL the SDK calls for ``region`` and ``environment`` (CONTRACT §16.2):
     ///
     /// | Region | Environment | API base URL |
@@ -99,13 +109,15 @@ public struct PayriffConfig: Sendable {
     ///   - enableLogging: Whether the SDK emits log entries.
     ///   - allowCompromisedDevices: Whether card payments run on a jailbroken or hooked device;
     ///     ignored outside debug builds. Defaults to `false`.
+    ///   - applePay: Apple Pay with your merchant ID, or `nil` (the default) for no Apple Pay.
     public init(
         publishableKey: String? = nil,
         environment: PayriffEnvironment = .production,
         region: PayriffRegion = .az,
         language: PayriffLanguage? = nil,
         enableLogging: Bool = false,
-        allowCompromisedDevices: Bool = false
+        allowCompromisedDevices: Bool = false,
+        applePay: PayriffApplePayConfig? = nil
     ) {
         self.publishableKey = publishableKey
         self.environment = environment
@@ -113,11 +125,13 @@ public struct PayriffConfig: Sendable {
         self.language = language
         self.enableLogging = enableLogging
         self.allowCompromisedDevices = allowCompromisedDevices
+        self.applePay = applePay
     }
 }
 
 extension PayriffConfig: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
-    /// A description with the publishable key shown only as its prefix and length.
+    /// A description with the publishable key shown only as its prefix and length, and Apple Pay
+    /// as its merchant identifier (`invalid` for an invalid one).
     public var description: String {
         "PayriffConfig(" + redactedFields.map { "\($0.label): \($0.text)" }.joined(separator: ", ") + ")"
     }
@@ -161,6 +175,7 @@ extension PayriffConfig: CustomStringConvertible, CustomDebugStringConvertible, 
             RedactedField("language", optional: language?.rawValue),
             RedactedField("enableLogging", enableLogging),
             RedactedField("allowCompromisedDevices", allowCompromisedDevices),
+            RedactedField("applePay", optional: applePay?.describedValue),
         ]
     }
 }

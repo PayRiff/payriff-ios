@@ -113,7 +113,8 @@ enum ClientAppID {
 /// - HTTP 429 is retried 3 times after 1, 2 and 4 s; a network error on `/pay` once after 1 s.
 ///   A retried `/pay` resends the identical bytes with the same idempotency key.
 /// - Redirects are never followed: they would carry the keys, `x-secret-key` and the encrypted
-///   card to a host outside the host table. A 3xx response is a failed response.
+///   card or a wallet's token to a host outside the host table. A 3xx response is a failed
+///   response.
 /// - The production transport pins Payriff's certificates (CONTRACT §16.15). A refused
 ///   certificate is a `NETWORK_ERROR` that is not retryable ("Payriff's server certificate could
 ///   not be verified."); nothing was sent, and `/pay` is not retried.
@@ -149,6 +150,18 @@ struct ClientAPIClient: Sendable {
 
     /// `POST /api/v3/client/orders/{orderId}/pay` with `{"method":"CARD","encryptedMessage":…}`.
     func pay(_ orderId: String, card: EncryptedCard, idempotencyKey: String) async -> Result<CardNextAction, PayriffError> {
+        await pay(orderId, body: Self.payBody(card), wrappedKey: card.wrappedKey, idempotencyKey: idempotencyKey)
+    }
+
+    /// `POST /api/v3/client/orders/{orderId}/pay` with a wallet's token (CONTRACT §17.7):
+    /// `{"method":"APPLE_PAY","encryptedMessage":…}`, the token exactly as the wallet returned it,
+    /// and no `x-secret-key`. Retries resend the identical bytes with the same idempotency key.
+    func pay(_ orderId: String, wallet token: WalletToken, idempotencyKey: String) async -> Result<CardNextAction, PayriffError> {
+        await pay(orderId, body: Self.payBody(token), wrappedKey: nil, idempotencyKey: idempotencyKey)
+    }
+
+    /// `POST /pay` with `body`; `x-secret-key` only for a card (`wrappedKey`).
+    private func pay(_ orderId: String, body: Data, wrappedKey: String?, idempotencyKey: String) async -> Result<CardNextAction, PayriffError> {
         let path: String
         switch Self.path(orderId, suffix: "/pay") {
         case .success(let value): path = value
@@ -158,9 +171,9 @@ struct ClientAPIClient: Sendable {
             return .failure(.invalidOrder("orderId does not form a valid URL."))
         }
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(card.wrappedKey, forHTTPHeaderField: "x-secret-key")
+        if let wrappedKey { request.setValue(wrappedKey, forHTTPHeaderField: "x-secret-key") }
         request.setValue(idempotencyKey, forHTTPHeaderField: "X-Idempotency-Key")
-        request.httpBody = Self.payBody(card)
+        request.httpBody = body
         return await execute(request, retryNetworkOnce: true).map { body in
             CardNextAction(payload: Self.payload(body))
         }
@@ -188,6 +201,12 @@ struct ClientAPIClient: Sendable {
     /// The pay body. Built once per attempt, so a retry sends the identical bytes.
     static func payBody(_ card: EncryptedCard) -> Data {
         Data(JSONValue.object([("method", .string("CARD")), ("encryptedMessage", .string(card.encryptedMessage))]).serialized.utf8)
+    }
+
+    /// The pay body of a wallet's token: the token as a JSON string, not re-encoded and not
+    /// wrapped (CONTRACT §17.7).
+    static func payBody(_ token: WalletToken) -> Data {
+        Data(JSONValue.object([("method", .string(token.method.rawValue)), ("encryptedMessage", .string(token.text))]).serialized.utf8)
     }
 
     /// `/api/v3/client/orders/{orderId}{suffix}`: the id is trimmed and percent-encoded as one
@@ -383,7 +402,9 @@ struct ClientAPIClient: Sendable {
         return .network("Could not reach Payriff.", cause: error)
     }
 
-    /// An order payload (`card_api.json` → `order`).
+    /// An order payload (`card_api.json` → `order`). `applePay` and `googlePay` are kept when
+    /// they are objects, with their string values as Payriff returned them, as the web SDK does
+    /// (CONTRACT §17.3).
     static func parseOrder(_ payload: [String: Any], requestedOrderId: String) -> PayriffClientOrder {
         let raw = (payload["status"] as? String).flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
         let language = (payload["language"] as? String).flatMap {
@@ -398,7 +419,13 @@ struct ClientAPIClient: Sendable {
             status: PayriffPaymentStatus(rawStatus: raw),
             rawStatus: raw,
             language: language,
-            paymentMethods: (payload["paymentMethods"] as? [Any])?.compactMap { $0 as? String } ?? []
+            paymentMethods: (payload["paymentMethods"] as? [Any])?.compactMap { $0 as? String } ?? [],
+            applePay: (payload["applePay"] as? [String: Any]).map { object in
+                PayriffClientOrder.ApplePay(merchantIdentifier: object["merchantIdentifier"] as? String)
+            },
+            googlePay: (payload["googlePay"] as? [String: Any]).map { object in
+                PayriffClientOrder.GooglePay(gateway: object["gateway"] as? String, gatewayMerchantId: object["gatewayMerchantId"] as? String)
+            }
         )
     }
 }

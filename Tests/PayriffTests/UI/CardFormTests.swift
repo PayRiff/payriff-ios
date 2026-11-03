@@ -899,7 +899,7 @@ struct CardFormTests {
         let host = UIViewController()
         // Every card payment gets a presenter of its own (Payriff.startCardPayment).
         func payment() -> CardFlowPresenter {
-            CardFlowPresenter(form: form, presenter: host, language: .en, opener: NoURLOpener())
+            CardFlowPresenter(anchor: form, presenter: host, language: .en, opener: NoURLOpener())
         }
 
         let first = payment()

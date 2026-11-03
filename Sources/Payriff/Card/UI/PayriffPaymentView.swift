@@ -22,6 +22,13 @@ import UIKit
 /// the order and passes `failed(DEVICE_COMPROMISED)` to ``onResult`` once, unless
 /// ``PayriffConfig/allowCompromisedDevices`` is on in a debug build.
 ///
+/// With ``PayriffConfig/applePay`` set, the view shows Apple's Apple Pay button above the card
+/// form, and "Or pay by card" under it, once the order is read, when the order accepts Apple Pay
+/// (`APPLE_PAY`) and the device can pay with it (CONTRACT §17.9). The button opens the Apple Pay
+/// sheet; its result goes to ``onResult`` like a card payment's. Closing the sheet without paying
+/// reports nothing: the customer can try again or pay by card. Without Apple Pay the layout is
+/// unchanged.
+///
 /// Give it the whole screen: it adds the safe area to its padding, scrolls when the keyboard is up
 /// and keeps the footer at the bottom when there is room. Call ``Payriff/configure(_:)`` first.
 ///
@@ -92,6 +99,10 @@ public final class PayriffPaymentView: UIView {
     // MARK: - Parts (internal for tests)
 
     let form: PayriffCardForm
+    /// Apple's Apple Pay button above the form, while Apple Pay is offered (CONTRACT §17.9).
+    let applePayButton = ApplePayButtonHost()
+    /// "Or pay by card" under the Apple Pay button.
+    let walletDivider = WalletDividerView()
     let payButton = PaymentViewPayButton()
     /// Why the order cannot be paid, under the Pay button; hidden while there is no reason.
     let errorLabel = UILabel()
@@ -106,7 +117,8 @@ public final class PayriffPaymentView: UIView {
     let poweredByLabel = UILabel()
     let scrollView = UIScrollView()
     private let contentView = PaymentViewContentView()
-    /// The form, the Pay button, the error line, the badges and the secure line.
+    /// The Apple Pay button and its divider, the form, the Pay button, the error line, the badges
+    /// and the secure line.
     let contentStack = UIStackView()
 
     /// The order, the form and the payment, and the rules for what the view shows.
@@ -120,6 +132,8 @@ public final class PayriffPaymentView: UIView {
     private var keyboardObservers: [any NSObjectProtocol] = []
     /// The fitting height last passed to ``onFittingHeightChange``.
     private var reportedFittingHeight: CGFloat?
+    /// The order whose Apple Pay decision was logged; it is logged once per order (CONTRACT §17.3).
+    private var loggedApplePayOrderId: String?
 
     private var stackTop: NSLayoutConstraint!
     private var stackLeading: NSLayoutConstraint!
@@ -136,6 +150,8 @@ public final class PayriffPaymentView: UIView {
 
     /// Between the form and the Pay button, and above the badges.
     static let sectionSpacing: CGFloat = 24
+    /// Between the Apple Pay button and the divider, and between the divider and the form.
+    static let walletSpacing: CGFloat = 16
     /// Between the Pay button and the error line.
     static let errorSpacing: CGFloat = 8
     /// Between the badges and the secure line.
@@ -225,10 +241,16 @@ public final class PayriffPaymentView: UIView {
         secureRow.translatesAutoresizingMaskIntoConstraints = false
         secureView.addSubview(secureRow)
 
+        // Hidden until Apple Pay is offered: without it the layout is that of CONTRACT §16.14.
+        applePayButton.isHidden = true
+        walletDivider.isHidden = true
+
         contentStack.axis = .vertical
         contentStack.alignment = .fill
         contentStack.translatesAutoresizingMaskIntoConstraints = false
-        for part in [form, payButton, errorLabel, badgesView, secureView] { contentStack.addArrangedSubview(part) }
+        for part in [applePayButton, walletDivider, form, payButton, errorLabel, badgesView, secureView] {
+            contentStack.addArrangedSubview(part)
+        }
         contentView.addSubview(contentStack)
 
         poweredByLabel.numberOfLines = 0
@@ -237,6 +259,7 @@ public final class PayriffPaymentView: UIView {
         contentView.addSubview(poweredByLabel)
 
         payButton.addAction(UIAction { [weak self] _ in self?.pay() }, for: .touchUpInside)
+        applePayButton.onTap = { [weak self] in self?.payWithApplePay() }
         form.onChange = { [weak self] _ in self?.formDidChange() }
 
         let frame = scrollView.frameLayoutGuide
@@ -309,12 +332,15 @@ public final class PayriffPaymentView: UIView {
 
     /// The gaps of CONTRACT §16.14 between the parts that are shown: 24 between the form and Pay,
     /// 8 to the error line, 24 to the badges, 20 from the badges to the secure line (24 without
-    /// badges).
+    /// badges). With Apple Pay (CONTRACT §17.9): 16 from its button to the divider and from the
+    /// divider to the form.
     private func updateSpacing() {
         let shown = contentStack.arrangedSubviews.filter { !$0.isHidden }
         for (part, next) in zip(shown, shown.dropFirst()) {
             let spacing: CGFloat
-            if part === payButton, next === errorLabel {
+            if part === applePayButton || part === walletDivider {
+                spacing = Self.walletSpacing
+            } else if part === payButton, next === errorLabel {
                 spacing = Self.errorSpacing
             } else if part === badgesView, next === secureView {
                 spacing = Self.secureSpacing
@@ -372,6 +398,9 @@ public final class PayriffPaymentView: UIView {
         badgesView.isHidden = !style.showBadges
         secureView.isHidden = !style.showSecureNote
         poweredByLabel.isHidden = !style.showPoweredBy
+        applePayButton.apply(style.applePayButton, defaultHeight: style.buttonHeight, defaultCornerRadius: style.buttonCornerRadius)
+        walletDivider.apply(font: Self.secondaryFont, textColor: style.secondaryTextColor, lineColor: style.formStyle.borderColor)
+        walletDivider.isHidden = !showsWalletDivider
         footerTop.isActive = style.showPoweredBy
         footerBottom.isActive = style.showPoweredBy
         state.payButtonLabel = style.payButtonLabel
@@ -390,6 +419,7 @@ public final class PayriffPaymentView: UIView {
     private func applyTexts() {
         state.strings = CardStrings(language: form.effectiveLanguage)
         secureLabel.text = PaymentViewState.nonBlank(style.secureNoteText) ?? state.strings.view(.secure)
+        walletDivider.text = PaymentViewState.nonBlank(style.walletDividerText) ?? state.strings.view(.orPayByCard)
         poweredByLabel.attributedText = poweredByText()
         poweredByLabel.accessibilityLabel = state.strings.view(.poweredBy)
         render()
@@ -427,9 +457,9 @@ public final class PayriffPaymentView: UIView {
     // MARK: - Fitting height
 
     /// The height the view needs at `width` to show all of its content without scrolling: the
-    /// padding, the card form, the Pay button, the error line while it shows, the badges, the
-    /// secure line and the footer. The safe area and the keyboard are not counted: the view adds
-    /// them to its padding when they cover it.
+    /// padding, the Apple Pay button and its divider while they show, the card form, the Pay
+    /// button, the error line while it shows, the badges, the secure line and the footer. The safe
+    /// area and the keyboard are not counted: the view adds them to its padding when they cover it.
     ///
     /// A sheet's custom detent is a height within the sheet's safe area, so this value makes a
     /// sheet as tall as the view. With the keyboard up the view still scrolls.
@@ -496,12 +526,22 @@ public final class PayriffPaymentView: UIView {
 
     // MARK: - State
 
-    /// Shows the state: the Pay button's title, whether it is enabled or busy, and the error line.
+    /// Shows the state: the Apple Pay button and its divider, the Pay button's title, whether it
+    /// is enabled or busy, and the error line.
     private func render() {
         state.isFormComplete = form.isComplete
         payButton.title = state.payTitle
         payButton.isBusy = state.isPaying || form.isProcessing
         payButton.isEnabled = state.isPayEnabled && !form.isProcessing
+        // CONTRACT §17.9: disabled at 50% opacity while any payment runs, card or wallet.
+        applePayButton.isEnabled = state.isApplePayEnabled && !form.isProcessing
+        let offersApplePay = state.isApplePayOffered
+        if applePayButton.isHidden == offersApplePay || walletDivider.isHidden == showsWalletDivider {
+            // Shown in one layout pass once Apple Pay is decided, above the form.
+            applePayButton.isHidden = !offersApplePay
+            walletDivider.isHidden = !showsWalletDivider
+            updateSpacing()
+        }
         let message = state.errorMessage
         guard errorLabel.text != message || errorLabel.isHidden != (message == nil) else { return }
         errorLabel.text = message
@@ -510,6 +550,11 @@ public final class PayriffPaymentView: UIView {
         if let message, window != nil {
             UIAccessibility.post(notification: .announcement, argument: message)
         }
+    }
+
+    /// Whether the divider shows: with the Apple Pay button, unless the style hides it.
+    private var showsWalletDivider: Bool {
+        state.isApplePayOffered && style.showWalletDivider
     }
 
     private func formDidChange() {
@@ -585,8 +630,20 @@ public final class PayriffPaymentView: UIView {
         guard generation == loadGeneration else { return }
         loadTask = nil
         let fatal = state.orderDidLoad(result)
+        if case .success(let order) = result { decideApplePay(for: order) }
         render()
         if let fatal { onResult?(fatal) }
+    }
+
+    /// Decides whether Apple Pay is offered for the order (CONTRACT §17.3); the device passed its
+    /// check when the view appeared. The decision is logged once per order.
+    private func decideApplePay(for order: PayriffClientOrder) {
+        let offer = Payriff.applePayOffer(for: order)
+        if loggedApplePayOrderId != order.orderId {
+            loggedApplePayOrderId = order.orderId
+            Log.debug(offer.logLine)
+        }
+        state.applePayRequest = offer.request
     }
 
     /// Pays another order: the view forgets the previous one, checks the device again and reads
@@ -621,6 +678,43 @@ public final class PayriffPaymentView: UIView {
         state.paymentDidFinish(result)
         render()
         onResult?(result)
+    }
+
+    // MARK: - Apple Pay (CONTRACT §17.6, §17.9)
+
+    /// The Apple Pay button: the Apple Pay sheet for the order, then the payment of its token. The
+    /// form is locked and Pay shows its spinner meanwhile.
+    func payWithApplePay() {
+        render()
+        guard state.isApplePayEnabled, !form.isProcessing, let request = state.applePayRequest else { return }
+        state.paymentWillStart()
+        form.setProcessing(true)
+        render()
+        // The view stays alive until the outcome is delivered.
+        Payriff.startApplePayPayment(
+            request,
+            orderId: orderId,
+            clientSecret: clientSecret,
+            anchor: self,
+            presenter: presenter,
+            language: form.effectiveLanguage
+        ) { outcome in
+            self.applePayDidFinish(outcome)
+        }
+    }
+
+    private func applePayDidFinish(_ outcome: ApplePayPayment.Outcome) {
+        switch outcome {
+        case .closed:
+            // CONTRACT §17.8: nothing is reported; the customer can try again or pay by card.
+            form.setProcessing(false)
+            state.paymentWasClosed()
+            render()
+        case .finished(let result):
+            // The form unlocks; its values are cleared after a final result, as after a card's.
+            form.paymentDidFinish(result)
+            paymentDidFinish(result)
+        }
     }
 
     // MARK: - Keyboard

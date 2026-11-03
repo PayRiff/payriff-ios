@@ -1,5 +1,6 @@
 /// The card form's copy: labels, placeholders, the "Card information" title and field errors in
-/// az/en/ru (CONTRACT §16.4), and the texts of the payment view (`view.*`, CONTRACT §16.14).
+/// az/en/ru (CONTRACT §16.4), and the texts of the payment view (`view.*`, CONTRACT §16.14,
+/// §17.9).
 ///
 /// The table must equal `vectors/card_strings.json` exactly; a unit test enforces this. The texts
 /// are kept in code, not in a resource bundle, so SPM and CocoaPods builds behave the same.
@@ -52,6 +53,8 @@ struct CardStrings: Sendable, Equatable {
         case notPayable
         /// The error line on a compromised device (CONTRACT §16.16).
         case deviceNotSupported
+        /// The divider between the wallet button and the card form (CONTRACT §17.9).
+        case orPayByCard
     }
 
     /// The error text for `error` in `field`. An error without a specific text falls back to the
@@ -153,8 +156,8 @@ struct CardStrings: Sendable, Equatable {
         .ru: "Информация о карте",
     ]
 
-    /// `view.*`: the payment view's Pay button, secure line, footer, not-payable line and the line
-    /// of a compromised device.
+    /// `view.*`: the payment view's Pay button, secure line, footer, not-payable line, the line
+    /// of a compromised device and the wallet divider.
     static let viewTexts: [PayriffLanguage: [ViewText: String]] = [
         .az: [
             .pay: "Ödə",
@@ -162,6 +165,7 @@ struct CardStrings: Sendable, Equatable {
             .poweredBy: "Payriff tərəfindən hazırlanıb",
             .notPayable: "Bu sifarişi kartla ödəmək mümkün deyil",
             .deviceNotSupported: "Təhlükəsizlik səbəbilə bu cihazda kartla ödəniş mümkün deyil",
+            .orPayByCard: "Və ya kartla ödəyin",
         ],
         .en: [
             .pay: "Pay",
@@ -169,6 +173,7 @@ struct CardStrings: Sendable, Equatable {
             .poweredBy: "Powered by Payriff",
             .notPayable: "This order cannot be paid by card",
             .deviceNotSupported: "Card payments aren't available on this device for security reasons",
+            .orPayByCard: "Or pay by card",
         ],
         .ru: [
             .pay: "Оплатить",
@@ -176,6 +181,7 @@ struct CardStrings: Sendable, Equatable {
             .poweredBy: "При поддержке Payriff",
             .notPayable: "Этот заказ нельзя оплатить картой",
             .deviceNotSupported: "По соображениям безопасности оплата картой на этом устройстве недоступна",
+            .orPayByCard: "Или оплатите картой",
         ],
     ]
 }
