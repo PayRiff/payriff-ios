@@ -147,11 +147,14 @@ enum Vectors {
         // Wallets (CONTRACT §17), asserted by WalletVectorTests. Native iOS has no Google Pay: its
         // sections (googlePayMerchantIds, googlePayEnvironments, googlePayRequests and, since
         // revision 10, googlePayGateway) are pinned there, and the Android and Flutter SDKs assert
-        // them; platformGuard's ios rows are asserted here.
+        // them; platformGuard's ios rows are asserted here. Revision 11's payment view sections
+        // (viewPlacement, viewWalletHeight and viewReveal's iOS cases) are asserted there and, laid
+        // out, in the Apple Pay UI suite.
         "wallet": [
             "description", "applePayMerchantIdentifiers", "googlePayMerchantIds", "availability", "amounts",
             "googlePayEnvironments", "googlePayRequests", "applePayRequests", "payRequests", "applePaySheet",
             "buttonStyles", "applePayNetworks", "platformGuard", "googlePayGateway",
+            "viewPlacement", "viewWalletHeight", "viewReveal",
         ],
         // Design-system options (CONTRACT §18), asserted by DesignSystemVectorTests.
         "corner_smoothing": ["description", "algorithm", "cases"],

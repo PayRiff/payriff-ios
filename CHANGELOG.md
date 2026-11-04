@@ -1,3 +1,16 @@
+## [1.0.0-rc.7] - 2026-11-05
+
+Wallet placement, height and reveal (CONTRACT revision 11, §20). Without the new option the payment view is laid out as before; the Apple Pay button now keeps Pay's height at large text sizes. As before, it appears together with the loaded order, in its place and without animation.
+
+### Added
+
+- `PayriffPaymentViewStyle.walletPlacement` (`PayriffWalletPlacement`): `.top`, the default, keeps the Apple Pay button above the card form with "Or pay by card" under it; `.belowPayButton` shows the card form and Pay first, the Apple Pay button 12 pt under Pay, then the error line, the badges and the secure line. There is no divider under Pay, so `showWalletDivider` and `walletDividerText` have no effect there. Without Apple Pay both placements look exactly like the card screen. A new style applies at once.
+
+### Changed
+
+- The Apple Pay button in the payment view follows Pay's height at every text size: without a `PayriffApplePayButtonStyle.height` it is exactly as tall as the Pay button as laid out, in the same layout pass, also when Pay grows with Dynamic Type or shows its spinner, and at least 40 pt. A style height still sets it (at least 40). Pay's title stays one line, and the standalone `PayriffApplePayButton` is unchanged.
+- With `.belowPayButton` the Apple Pay button is laid out under Pay instead of above the card form.
+
 ## [1.0.0-rc.6] - 2026-11-04
 
 Wallets follow the merchant's configuration only (CONTRACT revision 10).

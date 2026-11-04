@@ -49,7 +49,7 @@ public struct PayriffPaymentViewStyle: Sendable, Equatable {
     public var buttonDisabledTextColor: UIColor?
 
     /// The height of the Pay button. Defaults to 44; the button grows with large Dynamic Type
-    /// sizes.
+    /// sizes, and the Apple Pay button follows it unless ``applePayButton`` has a height.
     public var buttonHeight: CGFloat
 
     /// The corner radius of the Pay button. Defaults to 16.
@@ -107,20 +107,29 @@ public struct PayriffPaymentViewStyle: Sendable, Equatable {
     /// information".
     public var formStyle: PayriffCardFormStyle
 
-    /// The Apple Pay button above the card form, shown when Apple Pay is offered
-    /// (``PayriffConfig/applePay``): its type, theme, corner radius and height. A `nil` height or
-    /// corner radius takes ``buttonHeight`` and ``buttonCornerRadius``. Defaults to the plain
-    /// button in the automatic theme.
+    /// The Apple Pay button, shown when Apple Pay is offered (``PayriffConfig/applePay``), above
+    /// the card form or under Pay (``walletPlacement``): its type, theme, corner radius and height.
+    /// A `nil` height makes it exactly as tall as the Pay button, also when Pay grows with Dynamic
+    /// Type, and at least 40 (CONTRACT §20.2); a `nil` corner radius takes ``buttonCornerRadius``.
+    /// Defaults to the plain button in the automatic theme.
     public var applePayButton: PayriffApplePayButtonStyle
 
     /// The text of the divider between the Apple Pay button and the card form, in place of "Or
     /// pay by card" in the view's language; it is shown as it is in every language. Trimmed; blank
-    /// counts as `nil`. Defaults to `nil`: the localized text.
+    /// counts as `nil`. Defaults to `nil`: the localized text. No effect with ``walletPlacement``
+    /// ``PayriffWalletPlacement/belowPayButton``.
     public var walletDividerText: String?
 
     /// Whether to show the divider under the Apple Pay button. Defaults to `true`. It shows only
-    /// with the button.
+    /// with the button, and never with ``walletPlacement``
+    /// ``PayriffWalletPlacement/belowPayButton``.
     public var showWalletDivider: Bool
+
+    /// Where the Apple Pay button shows (CONTRACT §20.1). Defaults to
+    /// ``PayriffWalletPlacement/top``: above the card form, with the divider under it.
+    /// ``PayriffWalletPlacement/belowPayButton`` puts it 12 points under the Pay button, without
+    /// the divider. Without Apple Pay the view looks the same either way.
+    public var walletPlacement: PayriffWalletPlacement
 
     /// Creates a style. Every argument defaults to the look of Payriff's hosted payment page.
     public init(
@@ -144,7 +153,8 @@ public struct PayriffPaymentViewStyle: Sendable, Equatable {
         formStyle: PayriffCardFormStyle = PayriffCardFormStyle(),
         applePayButton: PayriffApplePayButtonStyle = PayriffApplePayButtonStyle(),
         walletDividerText: String? = nil,
-        showWalletDivider: Bool = true
+        showWalletDivider: Bool = true,
+        walletPlacement: PayriffWalletPlacement = .top
     ) {
         self.backgroundColor = backgroundColor
         self.padding = padding
@@ -167,6 +177,7 @@ public struct PayriffPaymentViewStyle: Sendable, Equatable {
         self.applePayButton = applePayButton
         self.walletDividerText = walletDividerText
         self.showWalletDivider = showWalletDivider
+        self.walletPlacement = walletPlacement
     }
 
     /// The look of Payriff's hosted payment page; the same as `PayriffPaymentViewStyle()`.

@@ -34,6 +34,16 @@ struct WalletVectorTests {
         #expect(((raw["applePaySheet"] as? [String: Any])?["cases"] as? [Any])?.count == file.applePaySheet.cases.count)
         #expect(!file.availability.cases.isEmpty && !file.applePaySheet.cases.isEmpty)
         #expect(WalletVectors.applePayPayRequestCases.count == 1, "the Apple Pay case of payRequests")
+        // Revision 11 (CONTRACT §20).
+        let viewSections: [(String, Int)] = [
+            ("viewPlacement", file.viewPlacement.cases.count),
+            ("viewWalletHeight", file.viewWalletHeight.cases.count),
+            ("viewReveal", file.viewReveal.cases.count),
+        ]
+        for (section, count) in viewSections {
+            let raw = try Vectors.rawCaseCount("wallet", section: section)
+            #expect(count > 0 && count == raw, "wallet.json \(section)")
+        }
     }
 
     // MARK: applePayMerchantIdentifiers
@@ -440,6 +450,83 @@ struct WalletVectorTests {
         #endif
         // Flutter resolves automatic itself; native iOS passes .automatic, which follows the trait collection.
         #expect(apple.flutterAutomatic == ["light": "black", "dark": "white"])
+    }
+
+    // MARK: viewPlacement, viewWalletHeight, viewReveal (revision 11)
+
+    @Test("wallet.json viewPlacement: the payment view's parts top to bottom and the space above each, in both placements; no divider under Pay", arguments: WalletVectors.viewPlacementCases)
+    func viewPlacement(_ vector: WalletVectors.ViewPlacement.Case) throws {
+        let placement = try #require(PayriffWalletPlacement(rawValue: vector.style.walletPlacement))
+        let content = PaymentViewLayout.content(
+            walletPlacement: placement,
+            showWalletDivider: vector.style.showWalletDivider,
+            showBadges: vector.style.showBadges,
+            showSecureNote: vector.style.showSecureNote,
+            showsWallet: vector.walletShown,
+            showsError: vector.errorShown
+        )
+        #expect(content.map(\.part.rawValue) == vector.expect.map(\.part))
+        #expect(content.map { Double($0.gapAbove) } == vector.expect.map(\.gapAbove))
+        // The view arranges every part in the placement's order and shows these.
+        let order = PaymentViewLayout.order(placement)
+        #expect(order.count == PaymentViewLayout.Part.allCases.count && Set(order) == Set(PaymentViewLayout.Part.allCases))
+        #expect(content.map(\.part) == order.filter { part in content.contains { $0.part == part } })
+        let showsDivider = PaymentViewLayout.showsWalletDivider(walletPlacement: placement, showWalletDivider: vector.style.showWalletDivider, showsWallet: vector.walletShown)
+        #expect(content.contains { $0.part == .walletDivider } == showsDivider)
+    }
+
+    @Test("PayriffWalletPlacement: top and belowPayButton, the names of CONTRACT §20.1; the vectors cover both and every part")
+    func walletPlacements() {
+        #expect(PayriffWalletPlacement.allCases.map(\.rawValue) == ["top", "belowPayButton"])
+        #expect(Set(WalletVectors.viewPlacementCases.map(\.style.walletPlacement)) == Set(PayriffWalletPlacement.allCases.map(\.rawValue)))
+        #expect(Set(WalletVectors.viewPlacementCases.flatMap { $0.expect.map(\.part) }) == Set(PaymentViewLayout.Part.allCases.map(\.rawValue)))
+    }
+
+    @Test("wallet.json viewWalletHeight: the wallet style's height, else Pay's as laid out; at least 40", arguments: WalletVectors.viewWalletHeightCases)
+    func viewWalletHeight(_ vector: WalletVectors.ViewWalletHeight.Case) throws {
+        let file = try #require(WalletVectors.file)
+        let styleHeight = vector.styleHeight.map { CGFloat($0) }
+        let payButtonHeight = CGFloat(vector.payButtonHeight)
+        #expect(Double(PaymentViewLayout.walletHeight(styleHeight: styleHeight, payButtonHeight: payButtonHeight)) == vector.expect)
+        #expect(Double(PayriffApplePayButtonStyle.minimumHeight) == file.viewWalletHeight.minHeight)
+        // The style's rule (buttonStyles), with Pay's height as the default.
+        #expect(PaymentViewLayout.walletHeight(styleHeight: styleHeight, payButtonHeight: payButtonHeight) == PayriffApplePayButtonStyle(height: styleHeight).resolvedHeight(default: payButtonHeight))
+    }
+
+    @Test("wallet.json viewReveal on iOS: only the cases that depend on the 1 s wait are skipped (CONTRACT §20.3, iOS)")
+    func viewRevealIOSCases() throws {
+        let reveal = try #require(WalletVectors.file).viewReveal
+        // CONTRACT §20.3, iOS: "canMakePayments answers synchronously, so the native iOS view
+        // decides when the order arrives and never waits." A check that answers late or never
+        // cannot happen on iOS; those cases are for Android and Flutter.
+        let skipped = reveal.cases.filter { $0.dependsOnTheWait(reveal.waitMs) }
+        #expect(!skipped.isEmpty && !WalletVectors.iosViewRevealCases.isEmpty)
+        #expect(WalletVectors.iosViewRevealCases.count + skipped.count == reveal.cases.count)
+        for vector in skipped {
+            #expect(!vector.expect.walletShown && vector.expect.appliedAfterMs == reveal.waitMs, "\(vector.name)")
+        }
+        #expect(reveal.description.contains("on iOS every offered case applies at 0"))
+    }
+
+    @Test("wallet.json viewReveal, iOS cases: the decision is made at once from the order; the device is asked only with an Apple Pay configuration and a payable order", arguments: WalletVectors.iosViewRevealCases)
+    func viewRevealDecision(_ vector: WalletVectors.ViewReveal.Case) {
+        // A failed read gives no order to decide on; the Apple Pay UI suite checks the view.
+        guard !vector.loadFails else { return }
+        let order = PayriffClientOrder(orderId: "o1", amount: 10.5, currency: "AZN", status: vector.orderOffered ? .created : .approved, paymentMethods: ["CARD"])
+        var asked = 0
+        let offer = ApplePayOffer.decide(
+            config: vector.walletConfigured ? WalletFixtures.config : nil,
+            region: .az,
+            isDeviceTrusted: true,
+            order: order,
+            canMakePayments: {
+                asked += 1
+                return vector.deviceAnswer ?? false
+            },
+            appName: { nil }
+        )
+        #expect((offer.request != nil) == vector.expect.walletShown, "\(offer.logLine)")
+        #expect(asked == (vector.walletConfigured && vector.orderOffered ? 1 : 0), "no device check without an Apple Pay configuration or for an order the wallet cannot pay")
     }
 
     // MARK: Google Pay (Android and Flutter)

@@ -69,7 +69,7 @@ Or add it to `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/PayRiff/payriff-ios", exact: "1.0.0-rc.6"),
+    .package(url: "https://github.com/PayRiff/payriff-ios", exact: "1.0.0-rc.7"),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [
@@ -78,7 +78,7 @@ targets: [
 ]
 ```
 
-`1.0.0-rc.6` is the release candidate of 1.0.0. In Xcode choose the **Exact Version** rule with `1.0.0-rc.6`. After 1.0.0, use `from: "1.0.0"` (the **Up to Next Major Version** rule).
+`1.0.0-rc.7` is the release candidate of 1.0.0. In Xcode choose the **Exact Version** rule with `1.0.0-rc.7`. After 1.0.0, use `from: "1.0.0"` (the **Up to Next Major Version** rule).
 
 ### CocoaPods (coming soon)
 
@@ -329,11 +329,12 @@ let paymentView = PayriffPaymentView(orderId: order.orderId, clientSecret: order
 | `secureNoteText` | `nil`: "Proceed securely by PCI DSS" in the view's language. A text you set replaces it in every language. |
 | `showPoweredBy` | `true`: "Powered by" and the Payriff logo at the bottom; in dark mode the logo's wordmark is light (`#E1E4E8`) |
 | `formStyle` | `PayriffCardFormStyle()`. Its `errorColor` and `errorTextStyle` also style the line under the Pay button; `showLabels = false` hides "Card holder" and "Card information". |
-| `applePayButton` | `PayriffApplePayButtonStyle()`: the Apple Pay button's type, theme, corner radius and height; `nil` corner radius and height take `buttonCornerRadius` and `buttonHeight` ([Apple Pay](#apple-pay)). |
+| `applePayButton` | `PayriffApplePayButtonStyle()`: the Apple Pay button's type, theme, corner radius and height. A `nil` height makes it exactly as tall as the Pay button, also when Pay grows with Dynamic Type (at least 40); a `nil` corner radius takes `buttonCornerRadius` ([Apple Pay](#apple-pay)). |
+| `walletPlacement` | `.top`: the Apple Pay button above the card form, with the divider under it. `.belowPayButton` puts it 12 pt under the Pay button, without the divider. |
 | `walletDividerText` | `nil`: "Or pay by card" in the view's language, between the Apple Pay button and the card form. A text you set replaces it in every language. |
-| `showWalletDivider` | `true`: the divider under the Apple Pay button. It shows only with the button. |
+| `showWalletDivider` | `true`: the divider under the Apple Pay button. It shows only with the button, and never with `.belowPayButton`. |
 
-The spacing is fixed: 24 pt between the parts, 8 pt above the error line, 20 pt between the badges and the secure line, and at least 24 pt above the footer; with Apple Pay, 16 pt below its button and below the divider. The secure line and the footer are 12 pt. Every font of the view scales with Dynamic Type. Colours you set are used as they are, so pass dynamic colours (system colours or `UIColor(dynamicProvider:)`) to follow dark mode. For a layout the style cannot give, [build your own screen](#build-your-own-screen).
+The spacing is fixed: 24 pt between the parts, 8 pt above the error line, 20 pt between the badges and the secure line, and at least 24 pt above the footer; with Apple Pay above the form, 16 pt below its button and below the divider; with Apple Pay under Pay, 12 pt between them. The secure line and the footer are 12 pt. Every font of the view scales with Dynamic Type. Colours you set are used as they are, so pass dynamic colours (system colours or `UIColor(dynamicProvider:)`) to follow dark mode. For a layout the style cannot give, [build your own screen](#build-your-own-screen).
 
 ### Match your design system
 
@@ -489,7 +490,16 @@ Payriff.configure(PayriffConfig(
 
 The merchant name defaults to the order's merchant name, then your app's display name. An invalid merchant identifier (it must start with `merchant.`) does not break the configuration: `configure` logs `Invalid Apple Pay configuration: …`, Apple Pay stays off and cards work as usual.
 
-**In the payment view** the Apple Pay button appears above the card form, with "Or pay by card" under it, once the view has read the order and all of these hold: `applePay` is set and valid, the device is not compromised, the order is `CREATED` or `PENDING` with an amount and a currency (its payment methods are not checked), and the device can pay with Apple Pay (Visa or Mastercard, and mada in region `sa`). Otherwise the view looks exactly as without Apple Pay. The sheet shows the order's amount in its currency (`10.50 AZN`), and the country of your region (`AZ` or `SA`). While a payment runs, by card or with Apple Pay, the form is locked, Pay shows its spinner and the Apple Pay button is dimmed. The result goes to `onResult`. A customer who closes the Apple Pay sheet without paying gets the view back, and nothing is reported. If the order does not accept cards, the line under Pay says so while the Apple Pay button stays usable.
+**In the payment view** the Apple Pay button appears above the card form, with "Or pay by card" under it, together with the order once the view has read it, in its place and without animation, when all of these hold: `applePay` is set and valid, the device is not compromised, the order is `CREATED` or `PENDING` with an amount and a currency (its payment methods are not checked), and the device can pay with Apple Pay (Visa or Mastercard, and mada in region `sa`). Otherwise the view looks exactly as without Apple Pay. The sheet shows the order's amount in its currency (`10.50 AZN`), and the country of your region (`AZ` or `SA`). While a payment runs, by card or with Apple Pay, the form is locked, Pay shows its spinner and the Apple Pay button is dimmed. The result goes to `onResult`. A customer who closes the Apple Pay sheet without paying gets the view back, and nothing is reported. If the order does not accept cards, the line under Pay says so while the Apple Pay button stays usable.
+
+To show the Apple Pay button under Pay instead, set `walletPlacement`: the card form and Pay come first, the Apple Pay button sits 12 pt under Pay, and the error line, the badges and the secure line follow. There is no divider there.
+
+```swift
+var style = PayriffPaymentViewStyle()
+style.walletPlacement = .belowPayButton
+```
+
+Without a `height` in its style the Apple Pay button is exactly as tall as the Pay button as laid out, in both placements and at every text size: Pay is at least `buttonHeight` and grows with its one-line title at large Dynamic Type sizes, and the Apple Pay button follows it, at least 40 pt. A `height` you set keeps the button at that height (at least 40).
 
 **The button** is Apple's own `PKPaymentButton`; only Apple may draw the Apple Pay mark, so these are the options (`PayriffPaymentViewStyle.applePayButton`, or `style:` of the standalone button):
 
@@ -504,7 +514,7 @@ style.walletDividerText = "Or pay with a card"
 | `type` | `.plain` (the mark alone); `.buy`, `.checkout`, `.book`, `.donate`, `.order`, `.subscribe` |
 | `theme` | `.automatic` (black in light mode, white in dark mode); `.black`, `.white`, `.whiteOutline` |
 | `cornerRadius` | `nil`: the view's `buttonCornerRadius` (16), 16 for the standalone button. Negative counts as 0. |
-| `height` | `nil`: the view's `buttonHeight` (44), 44 for the standalone button. At least 40. |
+| `height` | `nil`: exactly as tall as the view's Pay button (`buttonHeight`, 44, taller at large Dynamic Type sizes), 44 for the standalone button. At least 40. |
 
 **On a screen of your own**, use the button alone: `PayriffApplePayButton` (UIKit) or `PayriffApplePayButtonView` (SwiftUI), next to `PayriffCardForm`. It reads the order when it appears, has no size until Apple Pay is offered, and tells you when it shows:
 

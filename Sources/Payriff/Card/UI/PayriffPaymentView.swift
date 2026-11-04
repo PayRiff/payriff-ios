@@ -25,7 +25,9 @@ import UIKit
 /// With ``PayriffConfig/applePay`` set, the view shows Apple's Apple Pay button above the card
 /// form, and "Or pay by card" under it, once the order is read, when the order can still be paid
 /// and the device can pay with Apple Pay, whatever the order's payment methods (CONTRACT §17.3,
-/// §17.9). The button opens the Apple Pay
+/// §17.9). The button appears together with the order, in its place and without animation, and is
+/// as tall as the Pay button (CONTRACT §20); ``PayriffPaymentViewStyle/walletPlacement`` can put it
+/// under Pay instead. The button opens the Apple Pay
 /// sheet; its result goes to ``onResult`` like a card payment's. Closing the sheet without paying
 /// reports nothing: the customer can try again or pay by card. Without Apple Pay the layout is
 /// unchanged.
@@ -128,9 +130,10 @@ public final class PayriffPaymentView: UIView {
     // MARK: - Parts (internal for tests)
 
     let form: PayriffCardForm
-    /// Apple's Apple Pay button above the form, while Apple Pay is offered (CONTRACT §17.9).
+    /// Apple's Apple Pay button, above the form or under Pay (the style's wallet placement), while
+    /// Apple Pay is offered (CONTRACT §17.9, §20.1).
     let applePayButton = ApplePayButtonHost()
-    /// "Or pay by card" under the Apple Pay button.
+    /// "Or pay by card" under the Apple Pay button above the form.
     let walletDivider = WalletDividerView()
     let payButton = PaymentViewPayButton()
     /// Why the order cannot be paid, under the Pay button; hidden while there is no reason.
@@ -149,8 +152,12 @@ public final class PayriffPaymentView: UIView {
     let scrollView = UIScrollView()
     private let contentView = PaymentViewContentView()
     /// The Apple Pay button and its divider, the form, the Pay button, the error line, the badges
-    /// and the secure line.
+    /// and the secure line, in the order of the style's wallet placement
+    /// (``PaymentViewLayout/order(_:)``).
     let contentStack = UIStackView()
+    /// Make the Apple Pay button as tall as Pay while it shows and its style has no height
+    /// (CONTRACT §20.2); see ``updateWalletHeight()``.
+    private(set) var walletHeightConstraints: [NSLayoutConstraint] = []
 
     /// The order, the form and the payment, and the rules for what the view shows.
     private(set) var state: PaymentViewState
@@ -183,16 +190,8 @@ public final class PayriffPaymentView: UIView {
     private var minimumHeight: NSLayoutConstraint!
     private var fillHeight: NSLayoutConstraint!
 
-    // MARK: - Metrics (CONTRACT §16.14)
+    // MARK: - Metrics (CONTRACT §16.14; the gaps of the content are in PaymentViewLayout)
 
-    /// Between the form and the Pay button, and above the badges.
-    static let sectionSpacing: CGFloat = 24
-    /// Between the Apple Pay button and the divider, and between the divider and the form.
-    static let walletSpacing: CGFloat = 16
-    /// Between the Pay button and the error line.
-    static let errorSpacing: CGFloat = 8
-    /// Between the badges and the secure line.
-    static let secureSpacing: CGFloat = 20
     /// The least space above the footer.
     static let footerSpacing: CGFloat = 24
     /// Between two badges.
@@ -290,10 +289,26 @@ public final class PayriffPaymentView: UIView {
         contentStack.axis = .vertical
         contentStack.alignment = .fill
         contentStack.translatesAutoresizingMaskIntoConstraints = false
-        for part in [applePayButton, walletDivider, form, payButton, errorLabel, badgesView, secureView] {
-            contentStack.addArrangedSubview(part)
+        for part in PaymentViewLayout.order(style.walletPlacement) {
+            contentStack.addArrangedSubview(partView(part))
         }
         contentView.addSubview(contentStack)
+
+        // CONTRACT §20.2: without a height of its style, the Apple Pay button is exactly as tall as
+        // Pay as laid out, and at least 40. The lower bounds hold against every squeeze of the
+        // content (the fitting size, a content taller than the view); they are 999, so that should
+        // they meet the stack view's hiding constraint for a moment, they give way without a log.
+        // The equality is weaker than Pay's own compact height (fittingSizeLevel), so a Pay lower
+        // than 40 keeps its height, and stronger than the footer's placement (1), so the button
+        // takes no spare room.
+        let atLeastPay = applePayButton.heightAnchor.constraint(greaterThanOrEqualTo: payButton.heightAnchor)
+        let atLeastMinimum = applePayButton.heightAnchor.constraint(greaterThanOrEqualToConstant: PayriffApplePayButtonStyle.minimumHeight)
+        for bound in [atLeastPay, atLeastMinimum] {
+            bound.priority = .required - 1
+        }
+        let asTallAsPay = applePayButton.heightAnchor.constraint(equalTo: payButton.heightAnchor)
+        asTallAsPay.priority = UILayoutPriority(25)
+        walletHeightConstraints = [asTallAsPay, atLeastPay, atLeastMinimum]
 
         poweredByLabel.numberOfLines = 0
         poweredByLabel.textAlignment = .center
@@ -357,24 +372,61 @@ public final class PayriffPaymentView: UIView {
         }
     }
 
-    /// The gaps of CONTRACT §16.14 between the parts that are shown: 24 between the form and Pay,
-    /// 8 to the error line, 24 to the badges, 20 from the badges to the secure line (24 without
-    /// badges). With Apple Pay (CONTRACT §17.9): 16 from its button to the divider and from the
-    /// divider to the form.
+    /// The view of a part of the content.
+    func partView(_ part: PaymentViewLayout.Part) -> UIView {
+        switch part {
+        case .walletButton: return applePayButton
+        case .walletDivider: return walletDivider
+        case .form: return form
+        case .payButton: return payButton
+        case .error: return errorLabel
+        case .badges: return badgesView
+        case .secureNote: return secureView
+        }
+    }
+
+    /// Arranges the parts in the order of the style's wallet placement, and sets the gaps between
+    /// the parts that show, as ``PaymentViewLayout/content(walletPlacement:showWalletDivider:showBadges:showSecureNote:showsWallet:showsError:)``
+    /// lists them (CONTRACT §16.14, §17.9, §20.1): 24 between the form and Pay, 8 to the error
+    /// line, 24 to the badges, 20 from the badges to the secure line (24 without badges); with
+    /// Apple Pay above the form, 16 under its button and under the divider; with Apple Pay under
+    /// Pay, 12 between Pay and its button.
     private func updateSpacing() {
-        let shown = contentStack.arrangedSubviews.filter { !$0.isHidden }
-        for (part, next) in zip(shown, shown.dropFirst()) {
-            let spacing: CGFloat
-            if part === applePayButton || part === walletDivider {
-                spacing = Self.walletSpacing
-            } else if part === payButton, next === errorLabel {
-                spacing = Self.errorSpacing
-            } else if part === badgesView, next === secureView {
-                spacing = Self.secureSpacing
-            } else {
-                spacing = Self.sectionSpacing
+        let order = PaymentViewLayout.order(style.walletPlacement).map { partView($0) }
+        if contentStack.arrangedSubviews != order {
+            // Another placement: the parts move with their state, and the form keeps its focus.
+            for (index, part) in order.enumerated() {
+                contentStack.insertArrangedSubview(part, at: index)
             }
-            contentStack.setCustomSpacing(spacing, after: part)
+        }
+        let content = PaymentViewLayout.content(
+            walletPlacement: style.walletPlacement,
+            showWalletDivider: style.showWalletDivider,
+            showBadges: style.showBadges,
+            showSecureNote: style.showSecureNote,
+            showsWallet: !applePayButton.isHidden,
+            showsError: !errorLabel.isHidden
+        )
+        for (above, below) in zip(content, content.dropFirst()) {
+            contentStack.setCustomSpacing(below.gapAbove, after: partView(above.part))
+        }
+    }
+
+    /// The Apple Pay button's height (CONTRACT §20.2,
+    /// ``PaymentViewLayout/walletHeight(styleHeight:payButtonHeight:)``): with a height of its
+    /// style, that height, at least 40; without one, exactly the Pay button's height as laid out,
+    /// in the same layout pass and at least 40, also when Pay grows with Dynamic Type or shows its
+    /// spinner. The constraints to Pay are active only while the button shows, so they never meet
+    /// the stack view's hiding constraint, and a hidden button never pulls at Pay.
+    private func updateWalletHeight() {
+        let followsPay = style.applePayButton.height == nil
+        applePayButton.hasIntrinsicHeight = !followsPay
+        let active = followsPay && !applePayButton.isHidden
+        guard walletHeightConstraints.contains(where: { $0.isActive != active }) else { return }
+        if active {
+            NSLayoutConstraint.activate(walletHeightConstraints)
+        } else {
+            NSLayoutConstraint.deactivate(walletHeightConstraints)
         }
     }
 
@@ -438,6 +490,7 @@ public final class PayriffPaymentView: UIView {
         state.payButtonLabel = style.payButtonLabel
         state.payButtonTitle = style.payButtonTitle
         updateSpacing()
+        updateWalletHeight()
         updateInsets()
         applyTexts()
     }
@@ -578,10 +631,12 @@ public final class PayriffPaymentView: UIView {
         applePayButton.isEnabled = state.isApplePayEnabled && !form.isProcessing
         let offersApplePay = state.isApplePayOffered
         if applePayButton.isHidden == offersApplePay || walletDivider.isHidden == showsWalletDivider {
-            // Shown in one layout pass once Apple Pay is decided, above the form.
+            // CONTRACT §20.3: decided when the order arrives (canMakePayments answers at once), and
+            // shown with the order in one layout pass, in its place and without animation.
             applePayButton.isHidden = !offersApplePay
             walletDivider.isHidden = !showsWalletDivider
             updateSpacing()
+            updateWalletHeight()
         }
         let message = state.errorMessage
         guard errorLabel.text != message || errorLabel.isHidden != (message == nil) else { return }
@@ -593,9 +648,14 @@ public final class PayriffPaymentView: UIView {
         }
     }
 
-    /// Whether the divider shows: with the Apple Pay button, unless the style hides it.
+    /// Whether the divider shows: with the Apple Pay button above the form, unless the style hides
+    /// it (CONTRACT §17.9, §20.1).
     private var showsWalletDivider: Bool {
-        state.isApplePayOffered && style.showWalletDivider
+        PaymentViewLayout.showsWalletDivider(
+            walletPlacement: style.walletPlacement,
+            showWalletDivider: style.showWalletDivider,
+            showsWallet: state.isApplePayOffered
+        )
     }
 
     private func formDidChange() {

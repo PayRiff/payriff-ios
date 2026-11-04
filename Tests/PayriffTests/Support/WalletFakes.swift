@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Testing
 @testable import Payriff
 
@@ -140,6 +141,80 @@ struct WalletVectors: Decodable, Sendable {
         let googlePay: JSONAny
     }
 
+    /// `viewPlacement` (CONTRACT §20.1, revision 11): the payment view's parts and their gaps.
+    struct ViewPlacement: Decodable, Sendable {
+        struct Case: Decodable, Sendable, CustomStringConvertible {
+            struct Style: Decodable, Sendable {
+                let walletPlacement: String
+                let showWalletDivider: Bool
+                let showBadges: Bool
+                let showSecureNote: Bool
+            }
+
+            struct Part: Decodable, Sendable {
+                let part: String
+                let gapAbove: Double
+            }
+
+            let name: String
+            let style: Style
+            let walletShown: Bool
+            let errorShown: Bool
+            let expect: [Part]
+            var description: String { name }
+        }
+
+        let description: String
+        let cases: [Case]
+    }
+
+    /// `viewWalletHeight` (CONTRACT §20.2, revision 11).
+    struct ViewWalletHeight: Decodable, Sendable {
+        struct Case: Decodable, Sendable, CustomStringConvertible {
+            let name: String
+            let styleHeight: Double?
+            let payButtonHeight: Double
+            let expect: Double
+            var description: String { name }
+        }
+
+        let description: String
+        let minHeight: Double
+        let cases: [Case]
+    }
+
+    /// `viewReveal` (CONTRACT §20.3, revision 11). Times are in ms from the order's arrival.
+    struct ViewReveal: Decodable, Sendable {
+        struct Case: Decodable, Sendable, CustomStringConvertible {
+            struct Expect: Decodable, Sendable {
+                let deviceCheckStarted: Bool
+                let appliedAfterMs: Double
+                let walletShown: Bool
+            }
+
+            let name: String
+            let walletConfigured: Bool
+            let orderOffered: Bool
+            let loadFails: Bool
+            let deviceAnswerMs: Double?
+            let deviceAnswer: Bool?
+            let expect: Expect
+            var description: String { name }
+
+            /// Whether the outcome depends on how long the view waits for the device check: an
+            /// order that is offered while the check answers after `waitMs`, or never.
+            func dependsOnTheWait(_ waitMs: Double) -> Bool {
+                guard walletConfigured, orderOffered, !loadFails else { return false }
+                guard let answer = deviceAnswerMs else { return true }
+                return answer > waitMs
+            }
+        }
+
+        let description: String
+        let waitMs: Double
+        let cases: [Case]
+    }
+
     let description: String
     let applePayMerchantIdentifiers: [MerchantIdentifierCase]
     let googlePayMerchantIds: [GooglePayMerchantIdCase]
@@ -152,6 +227,9 @@ struct WalletVectors: Decodable, Sendable {
     let applePaySheet: ApplePaySheet
     let buttonStyles: ButtonStyles
     let platformGuard: PlatformGuard
+    let viewPlacement: ViewPlacement
+    let viewWalletHeight: ViewWalletHeight
+    let viewReveal: ViewReveal
 
     static let file: WalletVectors? = try? JSONDecoder().decode(WalletVectors.self, from: Vectors.data("wallet"))
 
@@ -164,6 +242,18 @@ struct WalletVectors: Decodable, Sendable {
     static var applePayRequestCases: [ApplePayRequestCase] { file?.applePayRequests ?? [] }
     static var applePayPayRequestCases: [PayRequestCase] { (file?.payRequests ?? []).filter { $0.body.objectValue?["method"] == .string("APPLE_PAY") } }
     static var sheetCases: [ApplePaySheet.Case] { file?.applePaySheet.cases ?? [] }
+    static var viewPlacementCases: [ViewPlacement.Case] { file?.viewPlacement.cases ?? [] }
+    static var viewWalletHeightCases: [ViewWalletHeight.Case] { file?.viewWalletHeight.cases ?? [] }
+
+    /// The `viewReveal` cases that apply on iOS. CONTRACT §20.3, iOS: "`canMakePayments` answers
+    /// synchronously, so the native iOS view decides when the order arrives and never waits." A
+    /// device check that answers late or never cannot happen there, so the time-based cases, whose
+    /// outcome depends on the 1 s wait (`waitMs`), are skipped; on iOS every other case applies at
+    /// once.
+    static var iosViewRevealCases: [ViewReveal.Case] {
+        guard let reveal = file?.viewReveal else { return [] }
+        return reveal.cases.filter { !$0.dependsOnTheWait(reveal.waitMs) }
+    }
 }
 
 extension JSONAny {
@@ -281,10 +371,26 @@ final class FakeApplePaySheet: ApplePaySheet {
 struct FakeApplePayPlatform: ApplePayPlatform {
     let canPay: Bool
     let sheet: FakeApplePaySheet
+    /// Counts the device checks (`canMakePayments`), when set.
+    var checks: DeviceCheckCounter?
 
-    func canMakePayments() -> Bool { canPay }
+    func canMakePayments() -> Bool {
+        checks?.record()
+        return canPay
+    }
 
     @MainActor func makeSheet() -> any ApplePaySheet { sheet }
+}
+
+/// How often a fake device was asked whether it can pay with Apple Pay (CONTRACT §17.3 point 4).
+final class DeviceCheckCounter: Sendable {
+    private let state = OSAllocatedUnfairLock(initialState: 0)
+
+    var count: Int { state.withLock { $0 } }
+
+    func record() {
+        state.withLock { $0 += 1 }
+    }
 }
 
 /// An Apple Pay payment under test: the fake sheet, a fake Client API, a manual clock and a fake

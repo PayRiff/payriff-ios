@@ -18,6 +18,13 @@ final class ApplePayButtonHost: UIView {
     /// The height, at least 40 (``PayriffApplePayButtonStyle/resolvedHeight(default:)``).
     private(set) var height = PayriffApplePayButtonStyle.defaultHeight
 
+    /// Whether ``height`` is the button's intrinsic height, the default. The payment view turns it
+    /// off while the button follows its Pay button's height (CONTRACT §20.2); its constraints then
+    /// give the height.
+    var hasIntrinsicHeight = true {
+        didSet { if hasIntrinsicHeight != oldValue { invalidateIntrinsicContentSize() } }
+    }
+
     /// Called on the main actor when the enabled button is tapped.
     var onTap: (@MainActor () -> Void)?
 
@@ -65,7 +72,7 @@ final class ApplePayButtonHost: UIView {
     }
 
     override var intrinsicContentSize: CGSize {
-        CGSize(width: UIView.noIntrinsicMetric, height: height)
+        CGSize(width: UIView.noIntrinsicMetric, height: hasIntrinsicHeight ? height : UIView.noIntrinsicMetric)
     }
 
     private static func makeButton(type: PayriffApplePayButtonType, theme: PayriffApplePayButtonTheme) -> PKPaymentButton {

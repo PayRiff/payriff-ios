@@ -28,9 +28,9 @@ public struct PayriffApplePayButtonStyle: Sendable, Hashable {
     /// ``PayriffApplePayButton``. A negative radius counts as 0.
     public var cornerRadius: CGFloat?
 
-    /// The height. `nil`, the default, is the payment view's
-    /// ``PayriffPaymentViewStyle/buttonHeight`` (44) in ``PayriffPaymentView`` and 44 in
-    /// ``PayriffApplePayButton``. A height below 40 is raised to 40.
+    /// The height. `nil`, the default, is exactly the Pay button's height in ``PayriffPaymentView``
+    /// (``PayriffPaymentViewStyle/buttonHeight``, 44, and taller at large Dynamic Type sizes) and 44
+    /// in ``PayriffApplePayButton``. A height below 40 is raised to 40.
     public var height: CGFloat?
 
     /// Creates a style. Every argument defaults to the plain, automatic button.

@@ -21,7 +21,8 @@ extension GlobalStateTests {
             canPay: Bool = true,
             order: RoutedClientAPI.Reply = Bodies.order(methods: ["CARD", "APPLE_PAY"]),
             pay: RoutedClientAPI.Reply = Bodies.checkStatus,
-            status: String = "APPROVED"
+            status: String = "APPROVED",
+            deviceChecks: DeviceCheckCounter? = nil
         ) -> (api: RoutedClientAPI, sheet: FakeApplePaySheet) {
             Payriff.reset()
             let api = RoutedClientAPI([.order: [order], .pay: [pay], .status: [Bodies.status(status)]])
@@ -29,7 +30,7 @@ extension GlobalStateTests {
             Payriff.services.transport = api.transport
             Payriff.services.clock = FakeClock(autoAdvance: false)
             Payriff.services.deviceSignals = { [] }
-            Payriff.services.applePay = FakeApplePayPlatform(canPay: canPay, sheet: sheet)
+            Payriff.services.applePay = FakeApplePayPlatform(canPay: canPay, sheet: sheet, checks: deviceChecks)
             Payriff.services.appName = { "Example Shop" }
             Payriff.configure(PayriffConfig(publishableKey: GlobalStateTests.publishableKey, environment: .sandbox, applePay: applePay))
             return (api, sheet)
@@ -118,6 +119,7 @@ extension GlobalStateTests {
             let plain = try await loadedView()
             #expect(plain.applePayButton.isHidden && plain.walletDivider.isHidden)
             #expect(frame(plain.form, in: plain).minY == 0, "the form comes first")
+            #expect(!plain.walletHeightConstraints.isEmpty && plain.walletHeightConstraints.allSatisfy { !$0.isActive }, "nothing ties the hidden button to Pay")
             let cardHeight = plain.fittingHeight(forWidth: 390)
 
             // Each unmet condition keeps the card layout.
@@ -158,6 +160,8 @@ extension GlobalStateTests {
             style.buttonCornerRadius = 8
             let view = try await loadedView(style: style)
             #expect(view.applePayButton.height == 52 && view.applePayButton.bounds.height == 52)
+            #expect(view.payButton.bounds.height == 52, "as tall as Pay")
+            #expect(view.walletHeightConstraints.allSatisfy(\.isActive) && !view.applePayButton.hasIntrinsicHeight)
             #expect(view.applePayButton.button.cornerRadius == 8)
             let original = view.applePayButton.button
             view.style.applePayButton = PayriffApplePayButtonStyle(type: .buy, theme: .black, cornerRadius: 4, height: 48)
@@ -167,6 +171,7 @@ extension GlobalStateTests {
             #expect(view.applePayButton.button.superview === view.applePayButton && original.superview == nil)
             #expect(view.applePayButton.button.cornerRadius == 4)
             #expect(view.applePayButton.bounds.height == 48)
+            #expect(view.walletHeightConstraints.allSatisfy { !$0.isActive } && view.applePayButton.hasIntrinsicHeight, "the style's height, not Pay's")
             view.style.applePayButton = PayriffApplePayButtonStyle(type: .buy, theme: .black, cornerRadius: -2, height: 30)
             relayout(view)
             #expect(view.applePayButton.button.cornerRadius == 0)
@@ -175,6 +180,7 @@ extension GlobalStateTests {
             view.style.applePayButton = PayriffApplePayButtonStyle()
             relayout(view)
             #expect(view.applePayButton.bounds.height == 40, "also the view's own height")
+            #expect(view.payButton.bounds.height < 40, "a Pay lower than 40 keeps its height; only the Apple Pay button is raised")
             // The button is Apple's: nothing else draws the mark.
             #expect(view.applePayButton.subviews == [view.applePayButton.button])
         }
@@ -257,6 +263,7 @@ extension GlobalStateTests {
             #expect(sheet.events.isEmpty, "no sheet")
             #expect(api.requests(.pay).isEmpty)
             #expect(view.applePayButton.isHidden && view.walletDivider.isHidden)
+            #expect(view.walletHeightConstraints.allSatisfy { !$0.isActive }, "a hidden button does not follow Pay")
             #expect(view.errorLabel.text == "Card payments aren't available on this device for security reasons")
         }
 
@@ -274,6 +281,274 @@ extension GlobalStateTests {
             #expect(results == [.failed(.deviceCompromised)])
             #expect(sheet.completions == [.failure])
             #expect(api.requests(.pay).isEmpty)
+        }
+
+        // MARK: - Placement, height and reveal (CONTRACT §20, revision 11)
+
+        /// The parts of the view's content that show, top to bottom, with their frames in the
+        /// content stack.
+        private func shownParts(of view: PayriffPaymentView) -> [(part: PaymentViewLayout.Part, frame: CGRect)] {
+            view.contentStack.arrangedSubviews.filter { !$0.isHidden }.compactMap { shown in
+                PaymentViewLayout.Part.allCases.first { view.partView($0) === shown }.map { ($0, frame(shown, in: view)) }
+            }
+        }
+
+        /// Checks that the Apple Pay button is as tall as the laid-out Pay button (CONTRACT §20.2),
+        /// to the pixel: each edge of a frame is rounded to the screen's pixels.
+        private func expectWalletFollowsPay(_ view: PayriffPaymentView, _ comment: Comment) {
+            let pay = view.payButton.bounds.height
+            let wallet = view.applePayButton.bounds.height
+            let pixel = 1 / max(1, view.traitCollection.displayScale)
+            #expect(pay >= view.style.buttonHeight, "\(comment)")
+            #expect(abs(wallet - pay) <= pixel + 0.001, "as tall as Pay (\(wallet) and \(pay)): \(comment)")
+            #expect(abs(wallet - PaymentViewLayout.walletHeight(styleHeight: nil, payButtonHeight: pay)) <= pixel + 0.001, "\(comment)")
+            #expect(view.walletHeightConstraints.allSatisfy(\.isActive) && !view.applePayButton.hasIntrinsicHeight, "\(comment)")
+        }
+
+        /// Checks that Pay's title is one line, cut with an ellipsis, as before revision 11.
+        private func expectOneTruncatedLine(_ label: UILabel, _ comment: Comment) {
+            #expect(label.numberOfLines == 1 && label.lineBreakMode == .byTruncatingTail, "\(comment)")
+            #expect(label.bounds.height < label.font.lineHeight * 1.5, "one line: \(comment)")
+            #expect(label.intrinsicContentSize.width > label.bounds.width + 1, "truncated: \(comment)")
+        }
+
+        /// Gives the view a text size and lays it out again (iOS 17: a trait override).
+        @available(iOS 17.0, *)
+        private func setTextSize(_ category: UIContentSizeCategory, of view: PayriffPaymentView) {
+            view.traitOverrides.preferredContentSizeCategory = category
+            view.updateTraitsIfNeeded()
+            relayout(view)
+            // The fonts' new sizes change the parts' heights: settle the layout.
+            relayout(view)
+        }
+
+        @Test("wallet.json viewPlacement in the laid-out view: the parts that show, top to bottom, and the space above each", arguments: WalletVectors.viewPlacementCases)
+        func paymentViewPlacement(_ vector: WalletVectors.ViewPlacement.Case) async throws {
+            // Without a configuration there is no Apple Pay; an order without CARD shows
+            // view.notPayable under Pay while Apple Pay stays offered.
+            configure(applePay: vector.walletShown ? WalletFixtures.config : nil, order: Bodies.order(methods: vector.errorShown ? ["APPLE_PAY"] : ["CARD"]))
+            defer { Payriff.reset() }
+            var style = PayriffPaymentViewStyle()
+            style.walletPlacement = try #require(PayriffWalletPlacement(rawValue: vector.style.walletPlacement))
+            style.showWalletDivider = vector.style.showWalletDivider
+            style.showBadges = vector.style.showBadges
+            style.showSecureNote = vector.style.showSecureNote
+            let view = try await loadedView(style: style)
+            #expect(view.contentStack.arrangedSubviews == PaymentViewLayout.order(style.walletPlacement).map { view.partView($0) })
+            let shown = shownParts(of: view)
+            #expect(shown.map(\.part.rawValue) == vector.expect.map(\.part))
+            var above: CGRect?
+            for ((part, rect), expected) in zip(shown, vector.expect) {
+                let gap = above.map { rect.minY - $0.maxY } ?? rect.minY
+                #expect(abs(Double(gap) - expected.gapAbove) < 0.5, "the space above \(part.rawValue): \(gap)")
+                above = rect
+            }
+            #expect(abs(view.contentStack.bounds.height - (above?.maxY ?? 0)) < 0.5, "nothing under the last part")
+            if vector.walletShown {
+                expectWalletFollowsPay(view, "\(vector.name)")
+            }
+        }
+
+        @Test("CONTRACT §20.1: belowPayButton lays the Apple Pay button out right under Pay, 12 below it, full width and as tall as Pay, without the divider; the placement changes at runtime")
+        func paymentViewWalletBelowPay() async throws {
+            configure()
+            defer { Payriff.reset() }
+            #expect(PayriffPaymentViewStyle().walletPlacement == .top, "the default")
+            #expect(PayriffPaymentViewStyle(walletPlacement: .belowPayButton).walletPlacement == .belowPayButton)
+            var style = PayriffPaymentViewStyle()
+            style.walletPlacement = .belowPayButton
+            let view = try await loadedView(style: style)
+            let below: [UIView] = [view.form, view.payButton, view.applePayButton, view.walletDivider, view.errorLabel, view.badgesView, view.secureView]
+            #expect(view.contentStack.arrangedSubviews == below)
+            #expect(!view.applePayButton.isHidden && view.walletDivider.isHidden, "no divider, whatever showWalletDivider says")
+
+            func expectBelowPay(_ comment: Comment) {
+                let form = frame(view.form, in: view)
+                let pay = frame(view.payButton, in: view)
+                let button = frame(view.applePayButton, in: view)
+                let badges = frame(view.badgesView, in: view)
+                #expect(form.minY == 0, "the form comes first: \(comment)")
+                #expect(abs(pay.minY - form.maxY - 24) < 0.5, "\(comment)")
+                #expect(abs(button.minY - pay.maxY - 12) < 0.5, "12 under Pay: \(comment)")
+                #expect(button.minX == pay.minX && button.width == pay.width && button.width == view.contentStack.bounds.width, "full width: \(comment)")
+                #expect(button.height == pay.height && button.height == 44, "as tall as Pay: \(comment)")
+                #expect(abs(badges.minY - button.maxY - 24) < 0.5, "the badges 24 under it: \(comment)")
+            }
+            expectBelowPay("below Pay")
+
+            // The style changes at runtime: above the form with the divider, then under Pay again.
+            // The parts keep their state.
+            let number = try #require(view.form.textField(for: .number))
+            _ = view.form.textField(number, shouldChangeCharactersIn: NSRange(location: 0, length: 0), replacementString: "4242")
+            view.style.walletPlacement = .top
+            relayout(view)
+            #expect(view.contentStack.arrangedSubviews == [view.applePayButton, view.walletDivider, view.form, view.payButton, view.errorLabel, view.badgesView, view.secureView])
+            #expect(!view.walletDivider.isHidden)
+            let button = frame(view.applePayButton, in: view)
+            let divider = frame(view.walletDivider, in: view)
+            #expect(button.minY == 0 && button.height == 44)
+            #expect(abs(divider.minY - button.maxY - 16) < 0.5 && abs(frame(view.form, in: view).minY - divider.maxY - 16) < 0.5)
+            view.style.walletPlacement = .belowPayButton
+            relayout(view)
+            #expect(view.contentStack.arrangedSubviews == below && view.walletDivider.isHidden)
+            expectBelowPay("under Pay again")
+            #expect(number.text?.filter(\.isNumber) == "4242", "the form keeps what the customer typed")
+            #expect(view.walletDivider.text == "Or pay by card", "the divider keeps its text for the top")
+        }
+
+        @Test("CONTRACT §20.2: without a height of its style the Apple Pay button is exactly as tall as Pay in both placements: at the default text size, at .accessibilityExtraExtraExtraLarge, with a long payButtonTitle that stays one line, and while Pay spins")
+        func paymentViewWalletFollowsPay() async throws {
+            guard #available(iOS 17.0, *) else { return }
+            configure()
+            defer { Payriff.reset() }
+            for placement in PayriffWalletPlacement.allCases {
+                var style = PayriffPaymentViewStyle()
+                style.walletPlacement = placement
+                let view = try await loadedView(style: style)
+                #expect(view.payButton.bounds.height == 44 && view.applePayButton.bounds.height == 44, "\(placement)")
+                expectWalletFollowsPay(view, "\(placement), the default text size")
+
+                // The largest accessibility size: Pay grows with its title, the button with it.
+                setTextSize(.accessibilityExtraExtraExtraLarge, of: view)
+                #expect(view.payButton.titleLabel.font.pointSize > 40, "the title follows the text size")
+                let large = view.payButton.bounds.height
+                #expect(large > 60, "Pay grew: \(large)")
+                expectWalletFollowsPay(view, "\(placement), .accessibilityExtraExtraExtraLarge")
+
+                // A height of the style wins, also over a taller Pay.
+                view.style.applePayButton = PayriffApplePayButtonStyle(height: 56)
+                relayout(view)
+                #expect(view.applePayButton.bounds.height == 56 && view.payButton.bounds.height == large, "\(placement)")
+                #expect(view.walletHeightConstraints.allSatisfy { !$0.isActive })
+                view.style.applePayButton = PayriffApplePayButtonStyle()
+                relayout(view)
+                expectWalletFollowsPay(view, "\(placement), .accessibilityExtraExtraExtraLarge again")
+
+                // A long title stays one line and is truncated; Pay keeps its height.
+                view.style.payButtonTitle = "Pay for this order now with any Visa or Mastercard card, safely and at once"
+                relayout(view)
+                expectOneTruncatedLine(view.payButton.titleLabel, "\(placement), .accessibilityExtraExtraExtraLarge")
+                #expect(view.payButton.bounds.height == large)
+                expectWalletFollowsPay(view, "\(placement), a long title at .accessibilityExtraExtraExtraLarge")
+                setTextSize(.large, of: view)
+                expectOneTruncatedLine(view.payButton.titleLabel, "\(placement), the default text size")
+                #expect(view.payButton.bounds.height == 44)
+                expectWalletFollowsPay(view, "\(placement), a long title")
+
+                // While Pay shows its spinner, Pay keeps its height and the button follows it.
+                view.payButton.isBusy = true
+                relayout(view)
+                #expect(view.payButton.spinner.isAnimating && view.payButton.bounds.height == 44)
+                expectWalletFollowsPay(view, "\(placement), Pay spins")
+            }
+        }
+
+        @Test("wallet.json viewReveal, iOS cases (CONTRACT §20.3): the order is applied at once with the decision, and the Apple Pay button shows with it or not at all; no device check without an Apple Pay configuration", arguments: WalletVectors.iosViewRevealCases)
+        func paymentViewReveal(_ vector: WalletVectors.ViewReveal.Case) async throws {
+            let checks = DeviceCheckCounter()
+            // An order the wallet cannot pay is not CREATED or PENDING (CONTRACT §17.3 point 2).
+            let order: RoutedClientAPI.Reply = vector.loadFails ? .network : Bodies.order(status: vector.orderOffered ? "CREATED" : "APPROVED", methods: ["CARD"])
+            configure(applePay: vector.walletConfigured ? WalletFixtures.config : nil, canPay: vector.deviceAnswer ?? false, order: order, deviceChecks: checks)
+            defer { Payriff.reset() }
+            let clock = try #require(Payriff.services.clock as? FakeClock)
+
+            /// What the view shows when it reports the order (onOrderLoaded or onLoadFailed).
+            struct Applied {
+                let walletShown: Bool
+                let dividerShown: Bool
+                let title: String
+                let checks: Int
+                let sleepers: Int
+            }
+            var applied: [Applied] = []
+            let view = PayriffPaymentView(orderId: "o1", clientSecret: GlobalStateTests.clientSecret, language: .en)
+            view.frame = CGRect(x: 0, y: 0, width: 390, height: 1000)
+            let record = { [unowned view] in
+                applied.append(Applied(
+                    walletShown: !view.applePayButton.isHidden,
+                    dividerShown: !view.walletDivider.isHidden,
+                    title: view.payButton.title,
+                    checks: checks.count,
+                    sleepers: clock.pendingSleepers
+                ))
+            }
+            view.onOrderLoaded = { _ in record() }
+            view.onLoadFailed = { _ in record() }
+            view.appear()
+            // iOS asks canMakePayments when the order arrives, synchronously (CONTRACT §20.3,
+            // iOS), so nothing is asked and nothing shows before; deviceCheckStarted is for the
+            // platforms that ask while the order loads.
+            #expect(checks.count == 0 && view.applePayButton.isHidden && view.payButton.title == "Pay")
+            try await waitUntil(timeout: 10, "the order") { !applied.isEmpty }
+            let state = try #require(applied.first)
+            // Applied at once (appliedAfterMs is 0 on iOS for every case): the decision is in
+            // place when the order is reported, and nothing waits on the clock.
+            #expect(state.walletShown == vector.expect.walletShown)
+            #expect(state.dividerShown == vector.expect.walletShown, "with top, the divider comes with the button")
+            #expect(state.sleepers == 0, "nothing waits for the device check")
+            #expect(state.title == (vector.loadFails ? "Pay" : "Pay 10.50 AZN"), "the order is applied with it")
+            if vector.walletConfigured {
+                #expect(state.checks == (vector.orderOffered ? 1 : 0), "asked once, only for an order the wallet can pay")
+            } else {
+                #expect(state.checks == 0, "no device check without an Apple Pay configuration")
+            }
+            // It never appears later for this order.
+            try await Task.sleep(nanoseconds: 50_000_000)
+            view.layoutIfNeeded()
+            #expect(applied.count == 1)
+            #expect(view.applePayButton.isHidden == !vector.expect.walletShown)
+            #expect(checks.count == state.checks)
+        }
+
+        @Test("CONTRACT §20.3: the Pay amount, the Apple Pay button and the divider appear in one update when the order arrives, in their place from the first layout and without animation")
+        func paymentViewRevealsWithTheOrder() async throws {
+            configure()
+            defer { Payriff.reset() }
+
+            /// The view right after it applied the order, laid out once.
+            struct Reveal {
+                let title: String
+                let walletShown: Bool
+                let dividerShown: Bool
+                let button: CGRect
+                let divider: CGRect
+                let form: CGRect
+                let payHeight: CGFloat
+                let animations: [String]
+            }
+            var reveals: [Reveal] = []
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+            let view = PayriffPaymentView(orderId: "o1", clientSecret: GlobalStateTests.clientSecret, language: .en)
+            view.frame = window.bounds
+            view.onOrderLoaded = { [unowned view] _ in
+                let shown = !view.applePayButton.isHidden
+                let dividerShown = !view.walletDivider.isHidden
+                view.layoutIfNeeded()
+                let layers = [view.applePayButton.layer, view.walletDivider.layer, view.form.layer, view.payButton.layer, view.contentStack.layer]
+                reveals.append(Reveal(
+                    title: view.payButton.title,
+                    walletShown: shown,
+                    dividerShown: dividerShown,
+                    button: view.applePayButton.convert(view.applePayButton.bounds, to: view.contentStack),
+                    divider: view.walletDivider.convert(view.walletDivider.bounds, to: view.contentStack),
+                    form: view.form.convert(view.form.bounds, to: view.contentStack),
+                    payHeight: view.payButton.bounds.height,
+                    animations: layers.flatMap { $0.animationKeys() ?? [] }
+                ))
+            }
+            window.addSubview(view)
+            window.isHidden = false
+            defer { window.isHidden = true }
+            window.layoutIfNeeded()
+            // The view appeared and reads the order: nothing of Apple Pay shows yet.
+            #expect(view.applePayButton.isHidden && view.walletDivider.isHidden && view.payButton.title == "Pay")
+            try await waitUntil(timeout: 10, "the order") { !reveals.isEmpty }
+            let reveal = try #require(reveals.first)
+            #expect(reveals.count == 1)
+            #expect(reveal.title == "Pay 10.50 AZN" && reveal.walletShown && reveal.dividerShown, "the amount and Apple Pay in one update")
+            #expect(reveal.button.minY == 0 && reveal.button.height == reveal.payHeight && reveal.button.height == 44, "in its place")
+            #expect(abs(reveal.divider.minY - reveal.button.maxY - 16) < 0.5 && abs(reveal.form.minY - reveal.divider.maxY - 16) < 0.5)
+            #expect(reveal.animations.isEmpty, "no slide or fade: \(reveal.animations)")
         }
 
         // MARK: - Standalone button
