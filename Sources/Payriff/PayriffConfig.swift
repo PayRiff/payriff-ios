@@ -88,8 +88,10 @@ public struct PayriffConfig: Sendable {
     /// Apple Pay (CONTRACT §17.2). `nil`, the default, never offers Apple Pay.
     ///
     /// With a merchant identifier, ``PayriffPaymentView`` shows the Apple Pay button above the
-    /// card form when the order accepts Apple Pay (`APPLE_PAY` in its payment methods) and the
-    /// device can pay with it; ``PayriffApplePayButton`` is the button alone. Your app needs the
+    /// card form for an order that can still be paid, when the device can pay with it, whatever the
+    /// order's payment methods (CONTRACT revision 10); ``PayriffApplePayButton`` is the button
+    /// alone. Whether Payriff accepts the Apple Pay token at `/pay` is up to Payriff's backend: if it
+    /// does not, the payment fails there. Your app needs the
     /// Apple Pay capability with the same merchant ID. An invalid merchant identifier keeps Apple
     /// Pay off, and ``Payriff/configure(_:)`` logs a warning; card payments are unaffected.
     public var applePay: PayriffApplePayConfig?

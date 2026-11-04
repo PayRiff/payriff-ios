@@ -83,8 +83,9 @@ enum AppDisplayName {
 /// Apple Pay is offered only when all of these hold, checked in this order:
 /// 1. ``PayriffConfig/applePay`` is set and valid;
 /// 2. the device is not compromised (CONTRACT §16.16);
-/// 3. the order is `CREATED` or `PENDING` and lists `APPLE_PAY` (exactly; `CARD` is not needed),
-///    and has an amount and a currency for the sheet;
+/// 3. the order is `CREATED` or `PENDING` and has an amount and a currency for the sheet. Its
+///    payment methods are not checked (CONTRACT revision 10): the merchant's configuration alone
+///    decides, and whether Payriff takes the token at `/pay` is the backend's matter;
 /// 4. the device can pay with the region's networks through Apple Pay (Visa or Mastercard, and mada
 ///    in region `sa`), with 3-D Secure.
 enum ApplePayOffer: Equatable, Sendable {
@@ -132,7 +133,6 @@ enum ApplePayOffer: Equatable, Sendable {
         guard order.status == .created || order.status == .pending else {
             return .notOffered("the order's status is \(order.status.rawValue)")
         }
-        guard order.isPayableByApplePay else { return .notOffered("the order does not accept APPLE_PAY") }
         guard let amount = order.amount, let currency = ResponseParser.nonBlank(order.currency) else {
             return .notOffered("the order has no amount or currency")
         }

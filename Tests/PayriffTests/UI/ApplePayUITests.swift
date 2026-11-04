@@ -124,7 +124,6 @@ extension GlobalStateTests {
             let cases: [(String, @MainActor () -> Void)] = [
                 ("an invalid configuration", { configure(applePay: PayriffApplePayConfig(merchantIdentifier: "com.example")) }),
                 ("a device that cannot pay", { configure(canPay: false) }),
-                ("an order without APPLE_PAY", { configure(order: Bodies.order(methods: ["CARD", "GOOGLE_PAY"])) }),
             ]
             for (name, setUp) in cases {
                 setUp()
@@ -317,14 +316,29 @@ extension GlobalStateTests {
             #expect(compromisedBox.availability == [false])
             #expect(deviceAPI.requests.isEmpty)
 
-            // An order without APPLE_PAY: read once, not offered.
-            let (orderAPI, _) = configure(order: Bodies.order(methods: ["CARD"]))
-            let (cardOnly, cardOnlyBox) = self.button()
-            cardOnly.appear()
-            try await waitUntil(timeout: 10, "the decision") { !cardOnlyBox.availability.isEmpty }
-            #expect(cardOnlyBox.availability == [false])
+            // An order that cannot be paid any more: read once, not offered.
+            let (orderAPI, _) = configure(order: Bodies.order(status: "APPROVED", methods: ["CARD", "APPLE_PAY"]))
+            let (paid, paidBox) = self.button()
+            paid.appear()
+            try await waitUntil(timeout: 10, "the decision") { !paidBox.availability.isEmpty }
+            #expect(paidBox.availability == [false])
             #expect(orderAPI.requests(.order).count == 1)
-            #expect(cardOnly.intrinsicContentSize == .zero)
+            #expect(paid.intrinsicContentSize == .zero)
+        }
+
+        @Test("Revision 10: the configuration alone offers Apple Pay; a card-only order shows the button in the view and alone")
+        func offeredWithoutApplePayMethod() async throws {
+            configure(order: Bodies.order(methods: ["CARD"]))
+            defer { Payriff.reset() }
+            let view = try await loadedView()
+            #expect(!view.applePayButton.isHidden && !view.walletDivider.isHidden, "paymentMethods is not checked")
+            #expect(view.applePayButton.isEnabled)
+
+            configure(order: Bodies.order(methods: []))
+            let (button, box) = button()
+            button.appear()
+            try await waitUntil(timeout: 10, "the decision") { !box.availability.isEmpty }
+            #expect(box.availability == [true])
         }
 
         @Test("PayriffApplePayButton: shown once offered, 44 high; a tap pays and reports the result; the order is not paid again")

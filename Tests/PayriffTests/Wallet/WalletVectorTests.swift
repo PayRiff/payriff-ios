@@ -57,7 +57,7 @@ struct WalletVectorTests {
 
     // MARK: availability (the applePay column)
 
-    @Test("wallet.json availability: APPLE_PAY listed (exactly) on a CREATED or PENDING order; CARD and the order's applePay object are not needed", arguments: WalletVectors.availabilityCases)
+    @Test("wallet.json availability: a CREATED or PENDING order with an amount and a currency; its paymentMethods and its applePay object are not checked (revision 10)", arguments: WalletVectors.availabilityCases)
     func availability(_ vector: WalletVectors.AvailabilityCase) throws {
         let order = try vector.order.parsedOrder()
         let offer = ApplePayOffer.decide(
@@ -107,15 +107,44 @@ struct WalletVectorTests {
         #expect(asked == 1)
         #expect(decide(WalletFixtures.config).logLine == "Apple Pay offered: true")
 
-        // The order: its status, APPLE_PAY, and an amount and a currency for the sheet.
+        // The order: its status, and an amount and a currency for the sheet. Its payment methods
+        // are not checked (CONTRACT revision 10).
         func decide(_ order: PayriffClientOrder) -> String {
             ApplePayOffer.decide(config: WalletFixtures.config, region: .az, isDeviceTrusted: true, order: order, canMakePayments: { true }, appName: { nil }).logLine
         }
         #expect(decide(PayriffClientOrder(orderId: "o1", amount: 1, currency: "AZN", status: .approved, paymentMethods: ["APPLE_PAY"])) == "Apple Pay offered: false (the order's status is APPROVED)")
-        #expect(decide(PayriffClientOrder(orderId: "o1", amount: 1, currency: "AZN", status: .pending, paymentMethods: ["CARD"])) == "Apple Pay offered: false (the order does not accept APPLE_PAY)")
+        #expect(decide(PayriffClientOrder(orderId: "o1", amount: 1, currency: "AZN", status: .pending, paymentMethods: ["CARD"])) == "Apple Pay offered: true", "a card-only order")
+        #expect(decide(PayriffClientOrder(orderId: "o1", amount: 1, currency: "AZN", status: .created, paymentMethods: [])) == "Apple Pay offered: true", "no payment methods")
         #expect(decide(PayriffClientOrder(orderId: "o1", currency: "AZN", status: .created, paymentMethods: ["APPLE_PAY"])) == "Apple Pay offered: false (the order has no amount or currency)")
         #expect(decide(PayriffClientOrder(orderId: "o1", amount: 1, currency: " ", status: .created, paymentMethods: ["APPLE_PAY"])) == "Apple Pay offered: false (the order has no amount or currency)")
         #expect(ApplePayOffer.unmetPrecondition(config: WalletFixtures.config, isDeviceTrusted: true) == nil)
+    }
+
+    // MARK: platformGuard (revision 10)
+
+    @Test("wallet.json platformGuard, ios rows: Apple Pay when it is configured; never Google Pay, which native iOS does not have", arguments: WalletVectors.iosPlatformGuardCases)
+    func platformGuard(_ vector: WalletVectors.PlatformGuard.Case) throws {
+        let order = PayriffClientOrder(orderId: "o1", amount: 10.5, currency: "AZN", status: .created, paymentMethods: ["CARD"])
+        let offer = ApplePayOffer.decide(
+            config: vector.applePayConfigured ? WalletFixtures.config : nil,
+            region: .az,
+            isDeviceTrusted: true,
+            order: order,
+            canMakePayments: { true },
+            appName: { nil }
+        )
+        #expect((offer.request != nil) == vector.expect.applePay, "\(offer.logLine)")
+        #expect(!vector.expect.googlePay, "native iOS has no Google Pay, whatever is configured")
+        let labels = Mirror(reflecting: PayriffConfig()).children.compactMap(\.label)
+        #expect(!labels.contains("googlePay"), "nothing to configure")
+    }
+
+    @Test("wallet.json platformGuard has ios rows")
+    func platformGuardRows() throws {
+        let file = try #require(WalletVectors.file)
+        #expect(!WalletVectors.iosPlatformGuardCases.isEmpty)
+        let rows = try Vectors.rawCaseCount("wallet", section: "platformGuard")
+        #expect(file.platformGuard.cases.count == rows, "every row decodes")
     }
 
     // MARK: amounts
@@ -420,6 +449,9 @@ struct WalletVectorTests {
         let file = try #require(WalletVectors.file)
         #expect(!file.googlePayMerchantIds.isEmpty && !file.googlePayEnvironments.isEmpty && !file.googlePayRequests.isEmpty)
         #expect(file.buttonStyles.googlePay.objectValue?["types"] != nil)
+        // Revision 10's gateway parameters: Android and Flutter only.
+        let gatewayCases = try Vectors.rawCaseCount("wallet", section: "googlePayGateway")
+        #expect(gatewayCases > 0)
         let labels = Mirror(reflecting: PayriffConfig()).children.compactMap(\.label)
         #expect(labels.contains("applePay") && !labels.contains("googlePay"))
     }

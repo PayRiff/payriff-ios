@@ -13,9 +13,9 @@ import Foundation
 /// ))
 /// ```
 ///
-/// ``PayriffPaymentView`` then shows the Apple Pay button above the card form when the order
-/// accepts Apple Pay and the device can pay with it; ``PayriffApplePayButton`` is the button
-/// alone. An invalid merchant identifier does not make the configuration invalid: ``Payriff/configure(_:)``
+/// ``PayriffPaymentView`` then shows the Apple Pay button above the card form when the order can
+/// still be paid and the device can pay with it, whatever the order's payment methods
+/// (CONTRACT revision 10); ``PayriffApplePayButton`` is the button alone. An invalid merchant identifier does not make the configuration invalid: ``Payriff/configure(_:)``
 /// logs a warning, Apple Pay stays off and card payments work as usual. Merchant identifiers are
 /// not secret.
 public struct PayriffApplePayConfig: Sendable, Hashable {

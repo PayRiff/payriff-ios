@@ -145,11 +145,13 @@ enum Vectors {
         // Certificate pinning (CONTRACT §16.15), asserted by CertificatePinningTests.
         "tls_pins": ["description", "hosts", "pins", "trustAnchors", "currentChain", "gccpayChain", "interceptedChain"],
         // Wallets (CONTRACT §17), asserted by WalletVectorTests. Native iOS has no Google Pay: its
-        // sections are pinned there, and the Android and Flutter SDKs assert them.
+        // sections (googlePayMerchantIds, googlePayEnvironments, googlePayRequests and, since
+        // revision 10, googlePayGateway) are pinned there, and the Android and Flutter SDKs assert
+        // them; platformGuard's ios rows are asserted here.
         "wallet": [
             "description", "applePayMerchantIdentifiers", "googlePayMerchantIds", "availability", "amounts",
             "googlePayEnvironments", "googlePayRequests", "applePayRequests", "payRequests", "applePaySheet",
-            "buttonStyles", "applePayNetworks",
+            "buttonStyles", "applePayNetworks", "platformGuard", "googlePayGateway",
         ],
         // Design-system options (CONTRACT §18), asserted by DesignSystemVectorTests.
         "corner_smoothing": ["description", "algorithm", "cases"],
@@ -208,6 +210,12 @@ enum Vectors {
     static func rawCount(_ name: String, key: String) throws -> Int {
         let object = try JSONSerialization.jsonObject(with: data(name)) as? [String: Any]
         return (object?[key] as? [Any])?.count ?? -1
+    }
+
+    /// The number of `cases` of the section `key` of a vector file, read the same way.
+    static func rawCaseCount(_ name: String, section key: String) throws -> Int {
+        let object = try JSONSerialization.jsonObject(with: data(name)) as? [String: Any]
+        return ((object?[key] as? [String: Any])?["cases"] as? [Any])?.count ?? -1
     }
 
     static let status = cases("status", as: StatusVector.self)

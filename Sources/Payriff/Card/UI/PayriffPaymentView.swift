@@ -23,8 +23,9 @@ import UIKit
 /// ``PayriffConfig/allowCompromisedDevices`` is on in a debug build.
 ///
 /// With ``PayriffConfig/applePay`` set, the view shows Apple's Apple Pay button above the card
-/// form, and "Or pay by card" under it, once the order is read, when the order accepts Apple Pay
-/// (`APPLE_PAY`) and the device can pay with it (CONTRACT §17.9). The button opens the Apple Pay
+/// form, and "Or pay by card" under it, once the order is read, when the order can still be paid
+/// and the device can pay with Apple Pay, whatever the order's payment methods (CONTRACT §17.3,
+/// §17.9). The button opens the Apple Pay
 /// sheet; its result goes to ``onResult`` like a card payment's. Closing the sheet without paying
 /// reports nothing: the customer can try again or pay by card. Without Apple Pay the layout is
 /// unchanged.

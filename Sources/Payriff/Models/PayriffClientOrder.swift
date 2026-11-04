@@ -60,12 +60,6 @@ public struct PayriffClientOrder: Sendable, Hashable {
         isOpen && paymentMethods.contains("CARD")
     }
 
-    /// Whether the order can be paid with Apple Pay now: its status is `CREATED` or `PENDING` and
-    /// `APPLE_PAY`, exactly, is one of its payment methods (CONTRACT §17.3). `CARD` is not needed.
-    var isPayableByApplePay: Bool {
-        isOpen && paymentMethods.contains(WalletMethod.applePay.rawValue)
-    }
-
     /// Whether the status still lets the order be paid: `CREATED` or `PENDING`.
     private var isOpen: Bool {
         status == .created || status == .pending

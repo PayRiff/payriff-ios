@@ -69,7 +69,7 @@ Or add it to `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/PayRiff/payriff-ios", exact: "1.0.0-rc.4"),
+    .package(url: "https://github.com/PayRiff/payriff-ios", exact: "1.0.0-rc.6"),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [
@@ -78,7 +78,7 @@ targets: [
 ]
 ```
 
-`1.0.0-rc.4` is the release candidate of 1.0.0. In Xcode choose the **Exact Version** rule with `1.0.0-rc.4`. After 1.0.0, use `from: "1.0.0"` (the **Up to Next Major Version** rule).
+`1.0.0-rc.6` is the release candidate of 1.0.0. In Xcode choose the **Exact Version** rule with `1.0.0-rc.6`. After 1.0.0, use `from: "1.0.0"` (the **Up to Next Major Version** rule).
 
 ### CocoaPods (coming soon)
 
@@ -190,7 +190,7 @@ PayriffPaymentView(
 - The result drives your UI only: fulfil the order after your server confirms it ([Fulfil on your server](#fulfil-on-your-server)).
 - Call `Payriff.configure` before you show the view. A new `style` or `language` applies at once and keeps what the customer typed. In SwiftUI, a new `orderId` or `clientSecret` makes the screen read the new order.
 - The 3-D Secure sheet is presented from `presenter` (UIKit only) or, by default, from the top-most view controller of the view's window.
-- With `PayriffConfig.applePay` set, the view also shows Apple's Apple Pay button above the card form when the order accepts Apple Pay ([Apple Pay](#apple-pay)).
+- With `PayriffConfig.applePay` set, the view also shows Apple's Apple Pay button above the card form for any order that can still be paid: your configuration alone decides ([Apple Pay](#apple-pay)).
 
 ### Page, bottom sheet or popup
 
@@ -471,7 +471,7 @@ Apple Pay pays the same order, with your own Apple Pay merchant ID. The customer
 1. Create a merchant ID (`merchant.…`) in your Apple Developer account (Certificates, Identifiers & Profiles ▸ Identifiers ▸ Merchant IDs).
 2. Ask Payriff for a certificate signing request (CSR) for your merchant ID. Upload it to the merchant ID's **Apple Pay Payment Processing Certificate**, and send the certificate Apple issues back to Payriff. Payriff keeps the private key and decrypts your tokens with it.
 3. In Xcode, add the **Apple Pay** capability to your app target (Signing & Capabilities ▸ + Capability ▸ Apple Pay) and tick the merchant ID.
-4. Your server creates orders that accept Apple Pay: `APPLE_PAY` in the order's payment methods.
+4. Ask Payriff to accept Apple Pay payments for your account. The SDK shows Apple Pay by your configuration alone and does not look at the order's payment methods. Whether Payriff accepts the Apple Pay token at `/pay` is a matter for Payriff's backend: if it does not, the payment fails there and `onResult` gets Payriff's error.
 
 Payriff's sandbox has no wallets: try Apple Pay in production, with real cards and real orders. On the simulator Apple Pay returns no payment data, so a payment fails with `WALLET_FAILED`.
 
@@ -489,7 +489,7 @@ Payriff.configure(PayriffConfig(
 
 The merchant name defaults to the order's merchant name, then your app's display name. An invalid merchant identifier (it must start with `merchant.`) does not break the configuration: `configure` logs `Invalid Apple Pay configuration: …`, Apple Pay stays off and cards work as usual.
 
-**In the payment view** the Apple Pay button appears above the card form, with "Or pay by card" under it, once the view has read the order and all of these hold: `applePay` is set and valid, the device is not compromised, the order is `CREATED` or `PENDING` and lists `APPLE_PAY` (`CARD` is not needed), and the device can pay with Apple Pay (Visa or Mastercard, and mada in region `sa`). Otherwise the view looks exactly as without Apple Pay. The sheet shows the order's amount in its currency (`10.50 AZN`), and the country of your region (`AZ` or `SA`). While a payment runs, by card or with Apple Pay, the form is locked, Pay shows its spinner and the Apple Pay button is dimmed. The result goes to `onResult`. A customer who closes the Apple Pay sheet without paying gets the view back, and nothing is reported. If the order does not accept cards, the line under Pay says so while the Apple Pay button stays usable.
+**In the payment view** the Apple Pay button appears above the card form, with "Or pay by card" under it, once the view has read the order and all of these hold: `applePay` is set and valid, the device is not compromised, the order is `CREATED` or `PENDING` with an amount and a currency (its payment methods are not checked), and the device can pay with Apple Pay (Visa or Mastercard, and mada in region `sa`). Otherwise the view looks exactly as without Apple Pay. The sheet shows the order's amount in its currency (`10.50 AZN`), and the country of your region (`AZ` or `SA`). While a payment runs, by card or with Apple Pay, the form is locked, Pay shows its spinner and the Apple Pay button is dimmed. The result goes to `onResult`. A customer who closes the Apple Pay sheet without paying gets the view back, and nothing is reported. If the order does not accept cards, the line under Pay says so while the Apple Pay button stays usable.
 
 **The button** is Apple's own `PKPaymentButton`; only Apple may draw the Apple Pay mark, so these are the options (`PayriffPaymentViewStyle.applePayButton`, or `style:` of the standalone button):
 
@@ -720,7 +720,8 @@ Debug builds also write the SDK log to `Documents/payriff-sdk.log` in the app's 
 | `DEVICE_COMPROMISED` on a test device | The device is jailbroken, a hooking tool such as Frida runs, or a debugger is attached to an App Store or TestFlight build. Turn on `enableLogging` to see which signal matched. For development, set `allowCompromisedDevices` and run a debug build ([Security](#security)). |
 | `DEVICE_COMPROMISED` although `allowCompromisedDevices` is on | The setting works only in debug builds. A Release build (App Store, TestFlight, ad hoc) ignores it and logs `allowCompromisedDevices is ignored outside debug builds`. Run the Debug configuration on the test device. |
 | The payment view's Pay button stays disabled | The order is still loading, cannot be paid by card or did not load (the line under the button says why), the form is not complete, or card payments are refused on this device ([Security](#security)). |
-| No Apple Pay button | `PayriffConfig.applePay` is not set or not valid (see the `Invalid Apple Pay configuration` warning), the order does not list `APPLE_PAY` or is not `CREATED`/`PENDING`, the device is compromised, or it has no Visa or Mastercard (or, in region `sa`, mada) in Wallet. With `enableLogging`, the `Apple Pay offered: false (…)` line names the reason. |
+| No Apple Pay button | `PayriffConfig.applePay` is not set or not valid (see the `Invalid Apple Pay configuration` warning), the order is not `CREATED`/`PENDING` or has no amount or currency, the device is compromised, or it has no Visa or Mastercard (or, in region `sa`, mada) in Wallet. The order's payment methods do not matter. With `enableLogging`, the `Apple Pay offered: false (…)` line names the reason. |
+| Apple Pay fails at `/pay` | The button shows by your configuration only; whether Payriff accepts the Apple Pay token for your account is a matter for Payriff's backend. `onResult` gets Payriff's error; ask Payriff to enable Apple Pay. |
 | `WALLET_FAILED`: "Apple Pay could not be shown…" | The app has no Apple Pay capability, or it has another merchant ID than `PayriffConfig.applePay`. |
 | Need more detail | Set `enableLogging: true` and read `PayriffLogger.onLog` or the Xcode console. |
 

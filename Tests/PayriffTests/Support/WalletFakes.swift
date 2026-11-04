@@ -35,6 +35,20 @@ struct WalletVectors: Decodable, Sendable {
         let cases: [AvailabilityCase]
     }
 
+    /// `platformGuard` (CONTRACT revision 10): a wallet only on its own platform.
+    struct PlatformGuard: Decodable, Sendable {
+        struct Case: Decodable, Sendable, CustomStringConvertible {
+            let platform: String
+            let applePayConfigured: Bool
+            let googlePayConfigured: Bool
+            let expect: AvailabilityCase.Expect
+            var description: String { "\(platform) applePay=\(applePayConfigured) googlePay=\(googlePayConfigured)" }
+        }
+
+        let description: String
+        let cases: [Case]
+    }
+
     struct AmountCase: Decodable, Sendable, CustomStringConvertible {
         let amount: JSONAny
         let formatted: String
@@ -137,12 +151,15 @@ struct WalletVectors: Decodable, Sendable {
     let payRequests: [PayRequestCase]
     let applePaySheet: ApplePaySheet
     let buttonStyles: ButtonStyles
+    let platformGuard: PlatformGuard
 
     static let file: WalletVectors? = try? JSONDecoder().decode(WalletVectors.self, from: Vectors.data("wallet"))
 
     // Parameterized test arguments (empty when the file does not decode; the coverage test then fails).
     static var merchantIdentifierCases: [MerchantIdentifierCase] { file?.applePayMerchantIdentifiers ?? [] }
     static var availabilityCases: [AvailabilityCase] { file?.availability.cases ?? [] }
+    /// The `ios` rows of `platformGuard`; the `android` rows are for the Android and Flutter SDKs.
+    static var iosPlatformGuardCases: [PlatformGuard.Case] { file?.platformGuard.cases.filter { $0.platform == "ios" } ?? [] }
     static var amountCases: [AmountCase] { file?.amounts ?? [] }
     static var applePayRequestCases: [ApplePayRequestCase] { file?.applePayRequests ?? [] }
     static var applePayPayRequestCases: [PayRequestCase] { (file?.payRequests ?? []).filter { $0.body.objectValue?["method"] == .string("APPLE_PAY") } }

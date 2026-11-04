@@ -1,3 +1,11 @@
+## [1.0.0-rc.6] - 2026-11-04
+
+Wallets follow the merchant's configuration only (CONTRACT revision 10).
+
+### Changed
+
+- Apple Pay is offered without checking the order's payment methods: `PayriffConfig.applePay` alone decides. The order must still be `CREATED` or `PENDING` with an amount and a currency, the configuration valid, the device not compromised and able to pay. Production orders that list only `CARD` now show the Apple Pay button. Whether Payriff accepts the Apple Pay token at `/pay` is a matter for Payriff's backend: if it does not, the payment fails there with Payriff's error.
+
 ## [1.0.0-rc.4] - 2026-11-04
 
 Design-system options (CONTRACT revision 8, §18) and the Payriff.js 1.3.1 alignment (revision 9, §19). Every new option is optional; without them the screens look and behave as before.
