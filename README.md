@@ -8,7 +8,7 @@ Accept card payments with [Payriff](https://payriff.com) in your iOS app. Your s
 - Pinned connections to Payriff's API, and card payments refused on jailbroken or hooked devices ([Security](#security)).
 - 3-D Secure in a sheet that reads as part of your app; web views appear only for 3-D Secure.
 - The merchant secret key never ships in the app: it stays on your server.
-- iOS 16+, Swift 6, no third-party dependencies, Swift Package Manager (CocoaPods coming soon).
+- iOS 16+, Swift 6, no third-party dependencies, Swift Package Manager or CocoaPods.
 
 ## Contents
 
@@ -69,7 +69,7 @@ Or add it to `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/PayRiff/payriff-ios", exact: "1.0.0-rc.9"),
+    .package(url: "https://github.com/PayRiff/payriff-ios", from: "1.0.0"),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [
@@ -78,20 +78,22 @@ targets: [
 ]
 ```
 
-`1.0.0-rc.9` is the release candidate of 1.0.0. In Xcode choose the **Exact Version** rule with `1.0.0-rc.9`. After 1.0.0, use `from: "1.0.0"` (the **Up to Next Major Version** rule).
+Xcode's default rule, **Up to Next Major Version** from `1.0.0`, takes every 1.x release: features and fixes, never a breaking change.
 
-### CocoaPods (coming soon)
+### CocoaPods
 
-The `Payriff` pod is coming soon: it is not on CocoaPods trunk yet. Once it is published:
+Swift Package Manager is the recommended way. An app that uses CocoaPods installs the `Payriff` pod straight from this repository; the pod is not on CocoaPods trunk, which becomes read-only on 2 December 2026.
 
 ```ruby
 platform :ios, '16.0'
 
 target 'MyApp' do
   use_frameworks!
-  pod 'Payriff', '~> 1.0'
+  pod 'Payriff', :git => 'https://github.com/PayRiff/payriff-ios.git', :tag => '1.0.0'
 end
 ```
+
+To update, change the tag to the new version.
 
 Then `import Payriff` wherever you use the SDK.
 

@@ -1,3 +1,19 @@
+## [1.0.0] - 2026-12-01
+
+The first stable release, with the same behaviour as 1.0.0-rc.9. From here on the public API follows Semantic Versioning: 1.x releases add features and fixes, and only 2.0.0 may break your code.
+
+- `PayriffPaymentView` (UIKit) and `PayriffPaymentScreen` (SwiftUI), a ready-made payment screen, and the card form (`PayriffCardForm`, `PayriffCardFormView`) with `Payriff.confirmCardPayment` for a screen of your own.
+- Apple Pay with your own merchant ID, in the payment screen or as `PayriffApplePayButton`.
+- The card is encrypted on the device; the app holds only the publishable key and the order's `clientSecret`.
+- 3-D Secure in a native sheet, and a typed `PayriffResult` read from Payriff.
+- Pinned connections, and card payments refused on jailbroken or hooked devices.
+- Azerbaijani, English, Russian and Arabic (right to left), light and dark mode.
+
+### Changed
+
+- Swift Package Manager: `from: "1.0.0"` (Xcode's **Up to Next Major Version** rule) instead of an exact release candidate.
+- CocoaPods installs the `Payriff` pod from this repository's tag (`:git`, `:tag`). It is not published to CocoaPods trunk, which becomes read-only on 2 December 2026.
+
 ## [1.0.0-rc.9] - 2026-12-01
 
 The 3-D Secure sheet after the bank step (CONTRACT revision 13, §16.8).
