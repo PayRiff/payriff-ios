@@ -367,7 +367,8 @@ final class SheetHarness {
                 clock: SystemPaymentClock(),
                 encrypt: { _ in CardFlowHarness.encrypted },
                 makeIdempotencyKey: { CardFlowHarness.idempotencyKey },
-                checkDevice: { nil }
+                checkDevice: { nil },
+                appAttestor: AttestationFixture().attestor
             ),
             ui: ui
         )

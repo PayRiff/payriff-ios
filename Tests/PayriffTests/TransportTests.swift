@@ -374,6 +374,7 @@ struct SourceGuardTests {
         let types = (plist?["NSPrivacyCollectedDataTypes"] as? [[String: Any]]) ?? []
         #expect(Set(types.compactMap { $0["NSPrivacyCollectedDataType"] as? String }) == [
             "NSPrivacyCollectedDataTypePaymentInfo", "NSPrivacyCollectedDataTypePurchaseHistory",
+            "NSPrivacyCollectedDataTypeDeviceID",
         ])
         for type in types {
             #expect(type["NSPrivacyCollectedDataTypeLinked"] as? Bool == true)

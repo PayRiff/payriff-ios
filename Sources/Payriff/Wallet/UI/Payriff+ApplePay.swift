@@ -37,6 +37,9 @@ extension Payriff {
     /// with `request`. The token is paid like a card (``CardPaymentFlow``), and 3-D Secure opens in
     /// the SDK's sheet from `anchor`'s window, or from `presenter`, in `language` with `strings`.
     ///
+    /// `attestation` is what the order read by the payment view or the button asks for (CONTRACT
+    /// §21.2): the token's `/pay` carries it.
+    ///
     /// `completion` runs exactly once on the main actor, after the sheet is gone. Early failures
     /// are delivered asynchronously, so `completion` never runs inside this call.
     @discardableResult
@@ -44,6 +47,7 @@ extension Payriff {
         _ request: ApplePayRequest,
         orderId: String,
         clientSecret: String,
+        attestation: OrderAttestation?,
         anchor: UIView?,
         presenter: UIViewController?,
         language: PayriffLanguage,
@@ -72,6 +76,7 @@ extension Payriff {
         }
         let ui = CardFlowPresenter(anchor: anchor, presenter: presenter, language: language, strings: strings, opener: opener ?? ApplicationURLOpener())
         let clock = services.clock
+        let appAttestor = services.appAttestor
         let payment = ApplePayPayment(
             orderId: context.orderId,
             request: request,
@@ -81,11 +86,13 @@ extension Payriff {
                 CardPaymentFlow(
                     orderId: context.orderId,
                     wallet: token,
+                    attestation: attestation,
                     apiHost: context.apiHost,
                     dependencies: CardPaymentFlow.Dependencies(
                         client: context.client,
                         clock: clock,
-                        checkDevice: { deviceIntegrityError(allowCompromisedDevices: allowsCompromisedDevices) }
+                        checkDevice: { deviceIntegrityError(allowCompromisedDevices: allowsCompromisedDevices) },
+                        appAttestor: appAttestor
                     ),
                     ui: ui
                 )

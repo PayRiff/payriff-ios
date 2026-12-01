@@ -73,7 +73,8 @@ public struct PayriffLogEntry: Sendable, Hashable {
 ///
 /// In debug builds, `debug` entries also show every API request and response as pretty-printed
 /// JSON (`HTTP request` / `HTTP response`: method, URL, headers and body), with secrets redacted
-/// (`***(<length>)`) and URLs redacted as above. Release builds never log them.
+/// (`***(<length>)`), the App Attest headers as `<redacted>` and URLs redacted as above. Release
+/// builds never log them.
 ///
 /// ```swift
 /// PayriffLogger.onLog = { entry in

@@ -19,7 +19,7 @@ import Foundation
 @MainActor
 public enum Payriff {
     /// The SDK version.
-    public static let version = "1.0.0"
+    public static let version = "1.1.0"
 
     /// Whether this device can run the SDK's payments (CONTRACT §18.8), so your app can offer
     /// another way to pay where it cannot. Always `true` on iOS: the package requires iOS 16, and
@@ -56,6 +56,9 @@ public enum Payriff {
         /// The app's display name, the last choice for the merchant name of the Apple Pay sheet
         /// (CONTRACT §17.4).
         var appName: @Sendable () -> String?
+        /// Device attestation of `/pay` when the order asks for it (CONTRACT §21): App Attest
+        /// through DeviceCheck and the key ids in the Keychain; tests use fakes.
+        var appAttestor: AppAttestor
 
         static let live = Services(
             transport: URLSessionTransport.shared,
@@ -65,7 +68,8 @@ public enum Payriff {
             isDebugBuild: compiledForDebug,
             deviceSignals: { DeviceIntegrity.shared.signals() },
             applePay: PassKitApplePay(),
-            appName: { AppDisplayName.current }
+            appName: { AppDisplayName.current },
+            appAttestor: .live
         )
 
         private static var compiledForDebug: Bool {

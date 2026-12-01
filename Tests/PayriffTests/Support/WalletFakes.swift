@@ -411,17 +411,23 @@ final class ApplePayHarness {
     let ui: FakeCardFlowUI
     let sheet: FakeApplePaySheet
     let payment: ApplePayPayment
+    /// App Attest of fakes, with a manual clock of its own (CONTRACT §21).
+    let attestation: AttestationFixture
     private(set) var outcome: ApplePayPayment.Outcome?
 
     /// - Parameters:
     ///   - clock: Manual by default, so the 20 s budget runs only when a test moves time.
     ///   - logsHTTPDetails: Whether the Client API logs its requests and responses (debug builds).
     ///   - checkDevice: The device integrity check before `/pay`; a clean device by default.
+    ///   - orderAttestation: What the order read before the tap asks for (CONTRACT §21.2).
+    ///   - attestation: App Attest for it; fakes by default.
     init(
         _ scripts: [RoutedClientAPI.Route: [RoutedClientAPI.Reply]],
         clock: FakeClock = FakeClock(autoAdvance: false),
         logsHTTPDetails: Bool = false,
-        checkDevice: @escaping @MainActor @Sendable () -> PayriffError? = { nil }
+        checkDevice: @escaping @MainActor @Sendable () -> PayriffError? = { nil },
+        orderAttestation: OrderAttestation? = nil,
+        attestation: AttestationFixture = AttestationFixture()
     ) {
         let api = RoutedClientAPI(scripts)
         let ui = FakeCardFlowUI()
@@ -430,6 +436,7 @@ final class ApplePayHarness {
         self.clock = clock
         self.ui = ui
         self.sheet = sheet
+        self.attestation = attestation
         let client = ClientAPIClient(
             baseURL: "https://api.payriff.com",
             credentials: ClientCredentials(publishableKey: "pr_pk_live_TEST", clientSecret: "pr_cs_TEST"),
@@ -447,8 +454,9 @@ final class ApplePayHarness {
                 CardPaymentFlow(
                     orderId: "o1",
                     wallet: token,
+                    attestation: orderAttestation,
                     apiHost: "api.payriff.com",
-                    dependencies: CardPaymentFlow.Dependencies(client: client, clock: clock, checkDevice: checkDevice),
+                    dependencies: CardPaymentFlow.Dependencies(client: client, clock: clock, checkDevice: checkDevice, appAttestor: attestation.attestor),
                     ui: ui
                 )
             }

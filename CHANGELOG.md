@@ -1,3 +1,20 @@
+## [1.1.0] - 2026-12-01
+
+Device attestation with Apple's App Attest (CONTRACT revision 14, §21), a pentest requirement. Nothing changes until Payriff's backend asks for it: without that request in the order, the SDK sends exactly the requests of 1.0.0. There is no new API and nothing to code.
+
+### Added
+
+- When the order asks for attestation, every `POST /pay`, by card or with Apple Pay and on every attempt including the retries, carries a fresh App Attest assertion (`X-Integrity-Platform: ios`, `X-App-Attest-Key-Id`, `X-App-Attest-Assertion`, `X-App-Attest-Client-Data`). Payriff's backend checks it and decides.
+- The App Attest key is created once per install and Payriff host, registered with Payriff (`POST /api/v3/client/orders/{orderId}/app-attest-key`), and its key id is kept in the Keychain: this device only, after the first unlock, never synchronized. The payment view and the Apple Pay button register it in the background when they read such an order.
+- A payment is never blocked on the device because attestation failed: after at most 10 s per attempt it goes on, and `X-Integrity-Error` tells Payriff why, for example `APP_ATTEST_UNSUPPORTED` on the simulator.
+- `/pay` answering HTTP 403 with code `14030` ends the payment with `DEVICE_COMPROMISED` (`payriffCode` `14030`), and the payment view behaves as on a jailbroken device. With code `14031` (Payriff does not know the key) the SDK registers a new key and sends `/pay` once more; a second `14031` is `DEVICE_COMPROMISED` too. Code `14032` stays `PAYMENT_FAILED`, with a warning in the log.
+- The privacy manifest also declares Device ID (linked, not tracking, app functionality): the App Attest key id identifies the app's install on this device and is sent to Payriff. Add Device ID to your app's App Store privacy details.
+- Logs say only `Device attestation: …`; the challenge, the key id, the attestation, the assertion and the client data never reach them, and the debug HTTP lines show the attestation headers as `<redacted>`.
+
+### Changed
+
+- The pod links Apple's DeviceCheck framework.
+
 ## [1.0.0] - 2026-12-01
 
 The first stable release, with the same behaviour as 1.0.0-rc.9. From here on the public API follows Semantic Versioning: 1.x releases add features and fixes, and only 2.0.0 may break your code.

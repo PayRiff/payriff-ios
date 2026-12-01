@@ -80,6 +80,8 @@ public final class PayriffApplePayButton: UIView {
     private var isDecided = false
     /// The order whose decision was logged; it is logged once per order (CONTRACT §17.3).
     private var loggedOrderId: String?
+    /// What the order's `mobileAttestation` asks for (CONTRACT §21.2); the token's `/pay` sends it.
+    private(set) var orderAttestation: OrderAttestation?
 
     /// Creates the Apple Pay button for an order your server created.
     ///
@@ -165,9 +167,10 @@ public final class PayriffApplePayButton: UIView {
         let orderId = orderId
         let clientSecret = clientSecret
         loadTask = Task { [weak self] in
-            let result: Result<PayriffClientOrder, PayriffError>
+            let result: Result<ClientAPIClient.OrderRead, PayriffError>
             do throws(PayriffError) {
-                result = .success(try await Payriff.retrieveOrder(orderId: orderId, clientSecret: clientSecret))
+                // An order that asks for device attestation warms App Attest up (CONTRACT §21.2).
+                result = .success(try await Payriff.readOrder(orderId: orderId, clientSecret: clientSecret, preparingAttestation: true))
             } catch {
                 result = .failure(error)
             }
@@ -175,12 +178,13 @@ public final class PayriffApplePayButton: UIView {
         }
     }
 
-    private func orderDidLoad(_ result: Result<PayriffClientOrder, PayriffError>, generation: Int) {
+    private func orderDidLoad(_ result: Result<ClientAPIClient.OrderRead, PayriffError>, generation: Int) {
         guard generation == loadGeneration else { return }
         loadTask = nil
         switch result {
-        case .success(let order):
-            decide(Payriff.applePayOffer(for: order))
+        case .success(let read):
+            orderAttestation = read.attestation
+            decide(Payriff.applePayOffer(for: read.order))
         case .failure(let error):
             // A fatal error is not read again; any other is, the next time the button appears.
             if error.isFatal { fatalLoadError = error }
@@ -209,6 +213,7 @@ public final class PayriffApplePayButton: UIView {
         loadGeneration += 1
         loadTask = nil
         request = nil
+        orderAttestation = nil
         isDecided = false
         isFinished = false
         fatalLoadError = nil
@@ -228,6 +233,7 @@ public final class PayriffApplePayButton: UIView {
             request,
             orderId: orderId,
             clientSecret: clientSecret,
+            attestation: orderAttestation,
             anchor: self,
             presenter: presenter,
             language: Payriff.defaultLanguage,

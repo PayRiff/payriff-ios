@@ -31,7 +31,8 @@ protocol CardFlowUI: AnyObject {
 }
 
 /// The card payment after the form was validated (CONTRACT §16.7 steps 2–5), independent of
-/// UIKit: load the order, check the device (CONTRACT §16.16), encrypt and `POST /pay`, run
+/// UIKit: load the order, check the device (CONTRACT §16.16), encrypt and `POST /pay` (with the
+/// device attestation the order asks for, CONTRACT §21), run
 /// `nextAction` (3-D Secure in the sheet, or the 3-D Secure Method of CONTRACT §19.1 in hidden web
 /// views), then resolve the status. ``run()`` returns exactly one result.
 ///
@@ -55,19 +56,24 @@ final class CardPaymentFlow: SheetFlowHandling {
         /// token is sent (CONTRACT §16.16, §17.11): an error ends the payment with it. It has no
         /// default, so no flow runs without it.
         var checkDevice: @MainActor @Sendable () -> PayriffError?
+        /// App Attest for the `/pay` requests of an order that asks for device attestation
+        /// (CONTRACT §21). It has no default, so no flow runs without it.
+        var appAttestor: AppAttestor
 
         init(
             client: ClientAPIClient,
             clock: any PaymentClock,
             encrypt: @escaping @Sendable (CardDetails) throws -> EncryptedCard = { try CardCrypto.encrypt($0) },
             makeIdempotencyKey: @escaping @Sendable () -> String = { UUID().uuidString.lowercased() },
-            checkDevice: @escaping @MainActor @Sendable () -> PayriffError?
+            checkDevice: @escaping @MainActor @Sendable () -> PayriffError?,
+            appAttestor: AppAttestor
         ) {
             self.client = client
             self.clock = clock
             self.encrypt = encrypt
             self.makeIdempotencyKey = makeIdempotencyKey
             self.checkDevice = checkDevice
+            self.appAttestor = appAttestor
         }
     }
 
@@ -140,6 +146,10 @@ final class CardPaymentFlow: SheetFlowHandling {
     private var card: CardDetails?
     /// A wallet's token until `/pay` answered; dropped then, like the card.
     private var walletToken: WalletToken?
+    /// What the order's `mobileAttestation` asks for (CONTRACT §21.2): from the card flow's own
+    /// read of the order (step 2), or, for a wallet, from the read of the payment view or the
+    /// button. `nil` when it asks for nothing.
+    private var orderAttestation: OrderAttestation?
     private let dependencies: Dependencies
     private let ui: any CardFlowUI
 
@@ -178,11 +188,13 @@ final class CardPaymentFlow: SheetFlowHandling {
         self.navigator = ThreeDSNavigator(apiHost: apiHost)
     }
 
-    /// A flow that pays a wallet's authorized token (CONTRACT §17.6, §17.7).
-    init(orderId: String, wallet token: WalletToken, apiHost: String, dependencies: Dependencies, ui: any CardFlowUI) {
+    /// A flow that pays a wallet's authorized token (CONTRACT §17.6, §17.7). `attestation` is what
+    /// the order read by the payment view or the button asks for (CONTRACT §21.2).
+    init(orderId: String, wallet token: WalletToken, attestation: OrderAttestation? = nil, apiHost: String, dependencies: Dependencies, ui: any CardFlowUI) {
         self.orderId = orderId
         self.method = .wallet(token.method)
         self.walletToken = token
+        self.orderAttestation = attestation
         self.apiHost = apiHost.lowercased()
         self.dependencies = dependencies
         self.ui = ui
@@ -228,7 +240,7 @@ final class CardPaymentFlow: SheetFlowHandling {
             walletToken = nil
             return .failed(refusal)
         }
-        let response = await client.pay(orderId, wallet: token, idempotencyKey: dependencies.makeIdempotencyKey())
+        let response = await client.pay(orderId, wallet: token, idempotencyKey: dependencies.makeIdempotencyKey(), attestation: payAttestation())
         walletToken = nil
         let action: CardNextAction
         switch response {
@@ -243,19 +255,21 @@ final class CardPaymentFlow: SheetFlowHandling {
 
     private func confirm() async -> PayriffResult {
         Log.info("Card payment for order \(orderId): loading the order.")
-        // Step 2: the order must be payable by card.
-        switch await client.order(orderId) {
+        // Step 2: the order must be payable by card. This read also says whether `/pay` needs
+        // device attestation (CONTRACT §21.2).
+        switch await client.readOrder(orderId) {
         case .failure(let error):
             return .failed(error)
-        case .success(let order) where !order.isPayableByCard:
+        case .success(let read) where !read.order.isPayableByCard:
+            let order = read.order
             let status = order.rawStatus ?? order.status.rawValue
             let methods = order.paymentMethods.isEmpty ? "none" : order.paymentMethods.joined(separator: ", ")
             return .failed(PayriffError(
                 code: .orderNotPayable,
                 message: "The order cannot be paid by card (status \(status), payment methods \(methods))."
             ))
-        case .success:
-            break
+        case .success(let read):
+            orderAttestation = read.attestation
         }
 
         // A hooking tool can attach after the payment started: the device is checked again right
@@ -282,7 +296,7 @@ final class CardPaymentFlow: SheetFlowHandling {
             return .failed(PayriffError(code: .unknown, message: "The card could not be encrypted on this device."))
         }
         let action: CardNextAction
-        switch await client.pay(orderId, card: encrypted, idempotencyKey: dependencies.makeIdempotencyKey()) {
+        switch await client.pay(orderId, card: encrypted, idempotencyKey: dependencies.makeIdempotencyKey(), attestation: payAttestation()) {
         case .failure(let error):
             return .failed(error)
         case .success(let next):
@@ -291,6 +305,16 @@ final class CardPaymentFlow: SheetFlowHandling {
         Log.info("POST /pay -> \(action)")
         // Step 4.
         return await runNextAction(action)
+    }
+
+    /// The device attestation of this payment's `/pay` requests, or `nil` when the order asks for
+    /// none (CONTRACT §21.2): then the requests are exactly as before, and the log says so once.
+    private func payAttestation() -> PayAttestation? {
+        guard let orderAttestation else {
+            Log.info("Device attestation: not requested")
+            return nil
+        }
+        return PayAttestation(challenge: orderAttestation.challenge, attestor: dependencies.appAttestor)
     }
 
     // MARK: - nextAction (CONTRACT §16.7 step 4, §19.1)

@@ -72,7 +72,7 @@ struct ModelTests {
     @Test("Helpers: version, API base URL, status parsing and result accessors")
     @MainActor
     func helperNames() {
-        #expect(Payriff.version == "1.0.0")
+        #expect(Payriff.version == "1.1.0")
         #expect(PayriffConfig(environment: .sandbox).apiBaseURL == URL(string: "https://sb-api.payriff.com"))
         #expect(PayriffConfig(region: .sa).apiBaseURL == URL(string: "https://api.gccpay.sa"))
         #expect(PayriffPaymentStatus(rawStatus: "settled") == .approved)

@@ -16,6 +16,8 @@ final class RoutedClientAPI: Sendable {
         case pay = "POST pay"
         case threeDS = "GET three-ds"
         case status = "GET status"
+        /// The App Attest key registration (CONTRACT §21.5).
+        case appAttestKey = "POST app-attest-key"
     }
 
     private let scripts: OSAllocatedUnfairLock<[Route: [Reply]]>
@@ -43,6 +45,7 @@ final class RoutedClientAPI: Sendable {
         guard let path = request.url.flatMap({ URLComponents(url: $0, resolvingAgainstBaseURL: false)?.percentEncodedPath }) else { return nil }
         switch (request.httpMethod ?? "GET", path) {
         case ("POST", let path) where path.hasSuffix("/pay"): return .pay
+        case ("POST", let path) where path.hasSuffix("/app-attest-key"): return .appAttestKey
         case ("GET", let path) where path.hasSuffix("/three-ds"): return .threeDS
         case ("GET", let path) where path.hasSuffix("/status"): return .status
         case ("GET", let path) where path.hasPrefix(ClientAPIClient.ordersPath + "/"): return .order
@@ -203,25 +206,34 @@ final class CardFlowHarness {
     let clock: FakeClock
     let ui = FakeCardFlowUI()
     let flow: CardPaymentFlow
+    /// App Attest of fakes, with a manual clock of its own (CONTRACT §21).
+    let attestation: AttestationFixture
     private(set) var result: PayriffResult?
     /// How often the card was encrypted.
     var encryptions: Int { encryptCount.withLock { $0 } }
     private let encryptCount: OSAllocatedUnfairLock<Int>
 
-    /// - Parameter checkDevice: The device integrity check before encryption; a clean device by default.
+    /// - Parameters:
+    ///   - checkDevice: The device integrity check before encryption; a clean device by default.
+    ///   - attestation: App Attest for an order that asks for it; fakes by default.
+    ///   - logsHTTPDetails: Whether the Client API logs its requests and responses (debug builds).
     init(
         _ scripts: [RoutedClientAPI.Route: [RoutedClientAPI.Reply]],
         clock: FakeClock = FakeClock(),
-        checkDevice: @escaping @MainActor @Sendable () -> PayriffError? = { nil }
+        checkDevice: @escaping @MainActor @Sendable () -> PayriffError? = { nil },
+        attestation: AttestationFixture = AttestationFixture(),
+        logsHTTPDetails: Bool = false
     ) {
         api = RoutedClientAPI(scripts)
         self.clock = clock
+        self.attestation = attestation
         let client = ClientAPIClient(
             baseURL: "https://api.payriff.com",
             credentials: ClientCredentials(publishableKey: "pr_pk_live_TEST", clientSecret: "pr_cs_TEST"),
             appId: "com.payriff.example.ios",
             transport: api.transport,
-            clock: clock
+            clock: clock,
+            logsHTTPDetails: logsHTTPDetails
         )
         let encryptCount = OSAllocatedUnfairLock(initialState: 0)
         self.encryptCount = encryptCount
@@ -237,7 +249,8 @@ final class CardFlowHarness {
                     return Self.encrypted
                 },
                 makeIdempotencyKey: { Self.idempotencyKey },
-                checkDevice: checkDevice
+                checkDevice: checkDevice,
+                appAttestor: attestation.attestor
             ),
             ui: ui
         )

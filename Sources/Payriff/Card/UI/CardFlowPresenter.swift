@@ -242,7 +242,8 @@ extension Payriff {
     ///    `.failed` with `VALIDATION_FAILED` and ``PayriffError/fields``; nothing is sent.
     /// 3. The order is loaded; it must be payable by card (`ORDER_NOT_PAYABLE` otherwise).
     /// 4. The device is checked again, then the card is encrypted on the device and sent over a
-    ///    pinned connection (CONTRACT §16.15). The form is locked and shows progress.
+    ///    pinned connection (CONTRACT §16.15), with an App Attest assertion when Payriff asks for
+    ///    device attestation. The form is locked and shows progress.
     /// 5. 3-D Secure runs in Payriff's sheet (or in the background for the 3DS method), then the
     ///    status is polled every 2.5 s for up to 120 s.
     ///
@@ -339,7 +340,8 @@ extension Payriff {
             dependencies: CardPaymentFlow.Dependencies(
                 client: context.client,
                 clock: services.clock,
-                checkDevice: { deviceIntegrityError(allowCompromisedDevices: allowsCompromisedDevices) }
+                checkDevice: { deviceIntegrityError(allowCompromisedDevices: allowsCompromisedDevices) },
+                appAttestor: services.appAttestor
             ),
             ui: ui
         )

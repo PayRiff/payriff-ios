@@ -159,6 +159,14 @@ enum Vectors {
         // Design-system options (CONTRACT §18), asserted by DesignSystemVectorTests.
         "corner_smoothing": ["description", "algorithm", "cases"],
         "strings_override": ["description", "fields", "resolution", "payButton", "poweredBy"],
+        // Device attestation (CONTRACT §21), asserted by AttestationVectorTests. Native iOS has no
+        // Play Integrity: androidErrors and the Android rows of headers and payErrors are pinned
+        // there, and the Android and Flutter SDKs assert them; the Android requestHash of binding
+        // is asserted here too. timeLimit is documentation only.
+        "attestation": [
+            "description", "timeLimitMs", "timeLimit", "binding", "orderField", "headers", "androidErrors",
+            "iosErrors", "payErrors", "registration",
+        ],
     ]
 
     /// Vector files that no code in this package implements yet. Their sections are pinned here

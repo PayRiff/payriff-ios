@@ -11,6 +11,8 @@ import Foundation
 /// Secrets never reach these entries:
 /// - `Authorization`, `X-Client-Secret` and `x-secret-key` show as `***(<length>)`, and
 ///   `X-Public-Key` as `pr_pk_live_***(<length>)`.
+/// - The device attestation headers `X-Integrity-Token`, `X-App-Attest-Key-Id`,
+///   `X-App-Attest-Assertion` and `X-App-Attest-Client-Data` show as `<redacted>` (CONTRACT §21.8).
 /// - The fields in ``secretFields`` show as `***(<length>)` at any depth, and the `value` of a
 ///   `{key, value}` form field (`clientRequest`) never shows.
 /// - Card numbers (``panFields``) show only their last four digits, unless already masked.
@@ -40,12 +42,24 @@ enum HTTPLog {
     /// Headers whose values never reach the logs, lower-cased.
     static let secretHeaders: Set<String> = ["authorization", "x-client-secret", "x-secret-key"]
 
+    /// The device attestation headers, whose values show as ``redactedAttestationValue``
+    /// (CONTRACT §21.8): the key id identifies the device, and the token, the assertion and
+    /// `clientData` stay out of the logs. Lower-cased.
+    static let attestationHeaders: Set<String> = [
+        AttestationHeader.token, AttestationHeader.keyId, AttestationHeader.assertion, AttestationHeader.clientData,
+    ].reduce(into: []) { $0.insert($1.lowercased()) }
+
+    /// How the value of an attestation header shows.
+    static let redactedAttestationValue = "<redacted>"
+
     /// JSON fields whose values never reach the logs, at any depth; lower-cased, matched
-    /// ignoring case.
+    /// ignoring case. Device attestation adds the order's `challenge`, and the `keyId` and
+    /// `attestation` of the key registration (CONTRACT §21.8).
     static let secretFields: Set<String> = [
-        "appkey", "app_key", "cardholder", "card_holder", "clientsecret", "client_secret", "creq",
-        "cvc", "cvv", "encryptedmessage", "expirymonth", "expiryyear", "password", "secretkey",
-        "secret_key", "threedsmethoddata", "threedssessiondata",
+        "appkey", "app_key", "assertion", "attestation", "cardholder", "card_holder", "challenge",
+        "clientdata", "clientsecret", "client_secret", "creq", "cvc", "cvv", "encryptedmessage",
+        "expirymonth", "expiryyear", "keyid", "password", "secretkey", "secret_key",
+        "threedsmethoddata", "threedssessiondata",
     ]
 
     /// Card-number fields, of which only the last four digits are logged; lower-cased.
@@ -101,8 +115,8 @@ enum HTTPLog {
 
     // MARK: - Redaction
 
-    /// `headers` sorted by name (ignoring case), with secret headers as `***(<length>)` and the
-    /// publishable key reduced to its prefix.
+    /// `headers` sorted by name (ignoring case), with secret headers as `***(<length>)`, the
+    /// device attestation headers as `<redacted>` and the publishable key reduced to its prefix.
     static func redactedHeaders(_ headers: [String: String]) -> JSONValue {
         let sorted = headers.sorted { lhs, rhs in
             let (left, right) = (lhs.key.lowercased(), rhs.key.lowercased())
@@ -114,6 +128,7 @@ enum HTTPLog {
     private static func headerValue(name: String, value: String) -> String {
         let lower = name.lowercased()
         if secretHeaders.contains(lower) { return redacted(value) }
+        if attestationHeaders.contains(lower) { return redactedAttestationValue }
         if lower == "x-public-key" {
             let prefix = ClientCredentials.publishableKeyPrefix
             return value.unicodeScalars.starts(with: prefix.unicodeScalars)

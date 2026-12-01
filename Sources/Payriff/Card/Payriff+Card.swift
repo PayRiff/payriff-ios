@@ -26,8 +26,24 @@ extension Payriff {
     ///   that is not `pr_cs_…`), or a Client API error such as `UNAUTHORIZED` or
     ///   `SESSION_EXPIRED` (``PayriffError/isFatal``: create a new order).
     public static func retrieveOrder(orderId: String, clientSecret: String) async throws(PayriffError) -> PayriffClientOrder {
+        try await readOrder(orderId: orderId, clientSecret: clientSecret).order
+    }
+
+    /// ``retrieveOrder(orderId:clientSecret:)`` with what the order's `mobileAttestation` asks for
+    /// (CONTRACT §21.2), which ``PayriffClientOrder`` does not expose.
+    ///
+    /// With `preparingAttestation` (the payment view and the Apple Pay button), an order that asks
+    /// for attestation and is `CREATED` or `PENDING` warms App Attest up in the background: a key
+    /// is registered when the API host has none. The read never waits for it, and it never shows
+    /// an error.
+    static func readOrder(orderId: String, clientSecret: String, preparingAttestation: Bool = false) async throws(PayriffError) -> ClientAPIClient.OrderRead {
         let context = try cardContext(orderId: orderId, clientSecret: clientSecret).get()
-        return try await context.client.order(context.orderId).get()
+        let attestor = services.appAttestor
+        let read = try await context.client.readOrder(context.orderId).get()
+        if preparingAttestation, let attestation = read.attestation, read.order.isOpen {
+            attestor.prepare(challenge: attestation.challenge, orderId: context.orderId, client: context.client)
+        }
+        return read
     }
 
     /// Everything a card or Apple Pay call needs, validated (CONTRACT §16.2, §16.3).

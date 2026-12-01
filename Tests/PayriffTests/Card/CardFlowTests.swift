@@ -143,7 +143,8 @@ struct CardFlowTests {
                 client: client,
                 clock: FakeClock(),
                 encrypt: { _ in throw CardCryptoError.randomUnavailable },
-                checkDevice: { nil }
+                checkDevice: { nil },
+                appAttestor: AttestationFixture().attestor
             ),
             ui: ui
         )

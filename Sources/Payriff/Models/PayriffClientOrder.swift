@@ -61,7 +61,7 @@ public struct PayriffClientOrder: Sendable, Hashable {
     }
 
     /// Whether the status still lets the order be paid: `CREATED` or `PENDING`.
-    private var isOpen: Bool {
+    var isOpen: Bool {
         status == .created || status == .pending
     }
 

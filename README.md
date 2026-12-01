@@ -5,7 +5,7 @@ Accept card payments with [Payriff](https://payriff.com) in your iOS app. Your s
 - A ready-made payment screen that looks like the card part of Payriff's hosted payment page (pay.payriff.com) by default and can be restyled: the card form with Visa, Mastercard and mada marks, a Pay button with the amount, labels and errors in Azerbaijani, English, Russian and Arabic (right to left), or your own texts.
 - Apple Pay with your own merchant ID: Apple's button above the card form, or on its own ([Apple Pay](#apple-pay)).
 - The card never reaches your code or logs; it leaves the device only encrypted (AES-256-GCM, the key wrapped with Payriff's pinned RSA key).
-- Pinned connections to Payriff's API, and card payments refused on jailbroken or hooked devices ([Security](#security)).
+- Pinned connections to Payriff's API, card payments refused on jailbroken or hooked devices ([Security](#security)), and Apple's App Attest when Payriff asks for it ([Device attestation](#device-attestation)).
 - 3-D Secure in a sheet that reads as part of your app; web views appear only for 3-D Secure.
 - The merchant secret key never ships in the app: it stays on your server.
 - iOS 16+, Swift 6, no third-party dependencies, Swift Package Manager or CocoaPods.
@@ -31,6 +31,7 @@ Accept card payments with [Payriff](https://payriff.com) in your iOS app. Your s
 - [Errors](#errors)
 - [Logging](#logging)
 - [Security](#security)
+- [Device attestation](#device-attestation)
 - [Privacy and screen protection](#privacy-and-screen-protection)
 - [Platform notes](#platform-notes)
 - [Known limitations](#known-limitations)
@@ -89,7 +90,7 @@ platform :ios, '16.0'
 
 target 'MyApp' do
   use_frameworks!
-  pod 'Payriff', :git => 'https://github.com/PayRiff/payriff-ios.git', :tag => '1.0.0'
+  pod 'Payriff', :git => 'https://github.com/PayRiff/payriff-ios.git', :tag => '1.1.0'
 end
 ```
 
@@ -622,7 +623,7 @@ A pending result is not proof that nothing was paid. Before you let the customer
 | `INVALID_CONFIG` | `publishableKey` is missing or is not `pr_pk_live_…`. |
 | `INVALID_ORDER` | The order id is blank, or the client secret is not `pr_cs_…`. |
 | `PAYMENT_IN_PROGRESS` | Another payment of the SDK, by card or with Apple Pay, is still running. |
-| `DEVICE_COMPROMISED` | The device is jailbroken, or a hooking tool such as Frida or, in an App Store or TestFlight build, a debugger was found, and `allowCompromisedDevices` is off or, outside debug builds, ignored ([Security](#security)). Nothing was sent. Not retryable and not fatal: the order can still be paid on another device. |
+| `DEVICE_COMPROMISED` | The device is jailbroken, or a hooking tool such as Frida or, in an App Store or TestFlight build, a debugger was found, and `allowCompromisedDevices` is off or, outside debug builds, ignored ([Security](#security)); nothing was sent. Also when Payriff refused the device's attestation: HTTP 403 with `payriffCode` `14030`, or `14031` twice ([Device attestation](#device-attestation)). Not retryable and not fatal: the order can still be paid on another device. |
 | `VALIDATION_FAILED` | The card form is not valid; nothing was sent. `fields` lists the fields, and the form shows the errors. |
 | `ORDER_NOT_PAYABLE` | The order is not `CREATED` or `PENDING`, `CARD` is not one of its payment methods, or HTTP 400. |
 | `UNAUTHORIZED` | HTTP 401: the publishable key or this app was rejected. Fatal. |
@@ -647,14 +648,14 @@ PayriffLogger.onLog = { entry in
 
 Each `PayriffLogEntry` has a `level` (`debug`, `info`, `warning`, `error`), a `message`, a `timestamp` and `formatted`, the `[Payriff] [LEVEL] message` line. Entries also go to the unified log (subsystem `com.payriff.sdk`): readable in debug builds, marked private in release builds. The handler can be called on any thread.
 
-- Logs never contain card data, the client secret, the publishable key, the encrypted card, `x-secret-key`, 3-D Secure form values or the Apple Pay token. Apple Pay adds `Apple Pay offered: true|false (<reason>)` (`debug`, once per order) and `Apple Pay sheet: success|failure|closed`.
+- Logs never contain card data, the client secret, the publishable key, the encrypted card, `x-secret-key`, 3-D Secure form values, the Apple Pay token, or the App Attest challenge, key id, attestation, assertion and client data. Device attestation adds only `Device attestation: …` lines, such as `Device attestation: App Attest assertion ready` or `Device attestation failed: APP_ATTEST_UNSUPPORTED`. Apple Pay adds `Apple Pay offered: true|false (<reason>)` (`debug`, once per order) and `Apple Pay sheet: success|failure|closed`.
 - They do contain order ids, statuses, amounts and the paths of Payriff's API URLs. Keep them in your own diagnostics and do not forward `onLog` to third-party analytics or crash reporters.
 - URLs never show a user name, password, query or fragment. Only URLs of Payriff's API hosts (`api.payriff.com`, `sb-api.payriff.com` and `api.gccpay.sa`) show their path, and a path segment of 16 or more characters only as its first and last 4 characters (`https://api.payriff.com/api/v3/client/orders/7c9e…0ae7/pay`). Any other host, such as a bank's 3-D Secure page, shows as `https://host[:port]` only, and other schemes only as `<scheme>:…`. The same rule applies to the request and response details below and to the URLs in their bodies.
-- Debug builds also log every API request and response at `debug` level as pretty-printed JSON (`HTTP request` / `HTTP response`: method, URL, headers and body), with every secret shown only as `***(<length>)`. Release builds never log them.
+- Debug builds also log every API request and response at `debug` level as pretty-printed JSON (`HTTP request` / `HTTP response`: method, URL, headers and body), with every secret shown only as `***(<length>)` and the App Attest headers as `<redacted>`. Release builds never log them.
 
 ## Security
 
-- **Certificate pinning.** Every Client API call of the SDK (the order, pay, the 3-D Secure step and the status) to `api.payriff.com`, `sb-api.payriff.com` and `api.gccpay.sa` is pinned. The connection is accepted only when iOS trusts the certificate chain for the host (chain, expiry, host name) and a key of that chain is one of Payriff's pinned CA keys: the current Sectigo intermediate and roots of `*.payriff.com`, Google Trust Services' GTS Root R1 and R4 for `*.gccpay.sa`, and backup roots of other major CAs. They are CA keys, not the server's own key, so certificate renewals keep working. A certificate that fails, for example from a proxy such as Charles or Proxyman, fails the call with `NETWORK_ERROR` (`isRetryable` is `false`, "Payriff's server certificate could not be verified."), and nothing is sent. No setting turns pinning off, in any build. Debug builds log every request and response ([Logging](#logging)), so you do not need a proxy to see the traffic.
+- **Certificate pinning.** Every Client API call of the SDK (the order, pay, the 3-D Secure step, the status and the App Attest key registration) to `api.payriff.com`, `sb-api.payriff.com` and `api.gccpay.sa` is pinned. The connection is accepted only when iOS trusts the certificate chain for the host (chain, expiry, host name) and a key of that chain is one of Payriff's pinned CA keys: the current Sectigo intermediate and roots of `*.payriff.com`, Google Trust Services' GTS Root R1 and R4 for `*.gccpay.sa`, and backup roots of other major CAs. They are CA keys, not the server's own key, so certificate renewals keep working. A certificate that fails, for example from a proxy such as Charles or Proxyman, fails the call with `NETWORK_ERROR` (`isRetryable` is `false`, "Payriff's server certificate could not be verified."), and nothing is sent. No setting turns pinning off, in any build. Debug builds log every request and response ([Logging](#logging)), so you do not need a proxy to see the traffic.
 - **Not pinned: the 3-D Secure pages.** They are the banks' own pages, so they load in the SDK's sheet with iOS's usual certificate checks.
 - **Device integrity.** Card payments are refused on a jailbroken device and when a hooking tool is loaded or running (Substrate, libhooker, ElleKit, Frida and the like). In App Store and TestFlight builds an attached debugger and `DYLD_INSERT_LIBRARIES` count too; Xcode uses both when it runs your app, so development is not blocked. The SDK checks when the payment view appears, when `confirmCardPayment` starts and right before the card is encrypted; for Apple Pay, when the view or the button appears, on the tap and right before the token is sent. A compromised device is not offered Apple Pay. `confirmCardPayment` then returns `.failed` with `DEVICE_COMPROMISED` and nothing is sent; the payment view says "Card payments aren't available on this device for security reasons", keeps Pay disabled, does not read the order and passes `DEVICE_COMPROMISED` to `onResult` once. `Payriff.retrieveOrder` is never blocked. `Payriff.isDeviceCompromised` lets you decide early, for example to offer another payment method. Nothing is checked on the simulator or on a Mac. The checks run on the device and stop the common tools; a determined attacker can get past them.
 - **Opting out for development.** On a jailbroken test device, set `allowCompromisedDevices`. The SDK then only logs a warning that names what it found, such as `jailbreak files` or `Frida` (turn on `enableLogging` to see it). It works only in debug builds, when the SDK is compiled with the `DEBUG` condition, which follows your app's build configuration with Swift Package Manager and CocoaPods. In any other build, such as a Release build for the App Store or TestFlight, the SDK ignores it: a compromised device is refused as with `false`, and a warning says `allowCompromisedDevices is ignored outside debug builds`. So a setting left on can never reach your customers. Still keep it behind `#if DEBUG`:
@@ -667,11 +668,20 @@ Each `PayriffLogEntry` has a `level` (`debug`, `info`, `warning`, `error`), a `m
   Payriff.configure(config)
   ```
 
+## Device attestation
+
+When Payriff asks for it, every payment proves to Payriff's server that it comes from your genuine app on a real Apple device, with Apple's [App Attest](https://developer.apple.com/documentation/devicecheck/establishing-your-app-s-integrity). There is nothing to code: no new API and no option. Nothing changes until Payriff turns it on for your account; until then the SDK sends exactly the requests of 1.0.0.
+
+- **What the SDK does.** The order read tells the SDK whether Payriff wants attestation. Then the SDK creates an App Attest key once per install (and per Payriff host), registers it with Payriff, and keeps its key id in the Keychain: on this device only, never synchronized. Every `POST /pay`, by card or with Apple Pay and on every retry, carries a fresh assertion signed by that key, and Payriff checks it before it processes the card or the token. The payment view and the Apple Pay button register the key in the background while the customer fills in the form, so the tap on Pay waits less.
+- **Set up** (once, by you as the merchant): give Payriff your Apple **Team ID** and your app's **bundle id** (for example `ABCDE12345.com.example.shop`). Payriff accepts attestations only from the apps it knows.
+- **Environments.** No entitlement is needed. App Store and TestFlight builds attest in Apple's production environment, and builds run from Xcode in the development environment, which Payriff accepts only in its sandbox (`environment: .sandbox`). Try production with a TestFlight build. The simulator has no App Attest.
+- **Payriff's backend decides; the device never blocks a payment.** If attestation fails, for example on the simulator or without a connection to Apple, or takes more than 10 s, the payment still goes to Payriff with the reason (`X-Integrity-Error`). When Payriff refuses the device, the payment ends with `.failed` and `DEVICE_COMPROMISED` (`payriffCode` `14030`), and the payment view behaves as on a jailbroken device. If Payriff does not know the key (`14031`, for example after a restore), the SDK registers a new one and sends the payment once more.
+
 ## Privacy and screen protection
 
 - **App switcher and screenshots.** While the app is inactive (the app switcher, Control Center, a call or another app in Split View), opaque covers hide the card form and the 3-D Secure sheet, so snapshots never show what the customer typed.
 - **Session replay and screen recording.** Tools that record your app's screen would capture the form and the bank's pages. Exclude or mask them in such tools.
-- **Privacy manifest.** The SDK ships `PrivacyInfo.xcprivacy`: no tracking; Payment Info and Purchase History collected for App Functionality, linked to the user. Reflect this in your App Store privacy details.
+- **Privacy manifest.** The SDK ships `PrivacyInfo.xcprivacy`: no tracking; Payment Info, Purchase History and Device ID (the App Attest key id, [Device attestation](#device-attestation)) collected for App Functionality, linked to the user. Reflect this in your App Store privacy details.
 - **3-D Secure website data.** The 3-D Secure sheet and the hidden 3-D Secure Method web views of a payment share one non-persistent website data store (`WKWebsiteDataStore.nonPersistent()`), and every payment gets a new one. Their cookies and other website data never reach your app's default website data store or the disk, and they go away with the payment.
 
 ## Platform notes

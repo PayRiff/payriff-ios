@@ -1,6 +1,6 @@
 Pod::Spec.new do |s|
   s.name              = 'Payriff'
-  s.version           = '1.0.0'
+  s.version           = '1.1.0'
   s.summary           = "Accept card payments with Payriff in a native iOS payment screen."
   s.description       = <<-DESC
     The Payriff iOS SDK pays an order your server created with a ready-made payment screen
@@ -27,5 +27,5 @@ Pod::Spec.new do |s|
     # The images of PayriffPaymentView (badge marks, light and dark logo) in 1x, 2x and 3x; the badge frames and the lock are drawn in code.
     'Payriff_PaymentView' => ['Sources/Payriff/Resources/PaymentView/*.png'],
   }
-  s.frameworks       = 'Foundation', 'UIKit', 'WebKit', 'SwiftUI', 'CryptoKit', 'Security', 'PassKit'
+  s.frameworks       = 'Foundation', 'UIKit', 'WebKit', 'SwiftUI', 'CryptoKit', 'Security', 'PassKit', 'DeviceCheck'
 end

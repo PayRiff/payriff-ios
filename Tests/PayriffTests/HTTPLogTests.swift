@@ -35,7 +35,33 @@ struct HTTPLogTests {
         #expect(HTTPLog.redactedHeaders([:]) == .object([]))
     }
 
+    @Test("Headers: the device attestation headers show as <redacted>; X-Integrity-Platform and X-Integrity-Error as they are (CONTRACT §21.8)")
+    func attestationHeaders() {
+        let shown = HTTPLog.redactedHeaders([
+            "X-Integrity-Platform": "ios",
+            "X-App-Attest-Key-Id": "S2V5SWQ=",
+            "X-App-Attest-Assertion": "QVNTRVJUSU9O",
+            "X-App-Attest-Client-Data": "eyJjaGFsbGVuZ2UiOiJ4In0=",
+            "x-integrity-token": "eyJhbGciOi.TOKEN",
+            "X-Integrity-Error": "APP_ATTEST_ERROR:TIMEOUT",
+        ])
+        #expect(shown == .object([
+            ("X-App-Attest-Assertion", .string("<redacted>")),
+            ("X-App-Attest-Client-Data", .string("<redacted>")),
+            ("X-App-Attest-Key-Id", .string("<redacted>")),
+            ("X-Integrity-Error", .string("APP_ATTEST_ERROR:TIMEOUT")),
+            ("X-Integrity-Platform", .string("ios")),
+            ("x-integrity-token", .string("<redacted>")),
+        ]))
+    }
+
     // MARK: Bodies
+
+    @Test("Body: the order's mobileAttestation shows its mode and project number, never its challenge")
+    func mobileAttestationBody() {
+        let shown = HTTPLog.redactedBody(Data(#"{"code":"00000","payload":{"orderId":"o1","mobileAttestation":{"mode":"enforce","challenge":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8","androidCloudProjectNumber":"123456789012"}}}"#.utf8))
+        #expect(shown.serialized == #"{"code":"00000","payload":{"mobileAttestation":{"androidCloudProjectNumber":"123456789012","challenge":"***(43)","mode":"enforce"},"orderId":"o1"}}"#)
+    }
 
     @Test("Body: secret fields at any depth are redacted and card numbers masked")
     func secretFieldsAtAnyDepth() {
@@ -61,6 +87,13 @@ struct HTTPLogTests {
         ("secret_key", #""sk_x""#, .string("***(4)")),
         ("threeDSMethodData", #""eyJ0""#, .string("***(4)")),
         ("ThreeDSSessionData", #""c2Vz""#, .string("***(4)")),
+        // Device attestation (CONTRACT §21.8): the order's challenge, the registration's key id and
+        // attestation, and the assertion and clientData should they ever be in a body.
+        ("challenge", #""AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8""#, .string("***(43)")),
+        ("keyId", #""S2V5SWQ=""#, .string("***(8)")),
+        ("attestation", #""QVRURVNU""#, .string("***(8)")),
+        ("assertion", #""QVNTRVJU""#, .string("***(8)")),
+        ("clientData", #""eyJ9""#, .string("***(4)")),
         // Lengths count UTF-16 code units, as in the other SDKs.
         ("password", #""👍🏽""#, .string("***(4)")),
         ("cvv", "true", .string("***(4)")),

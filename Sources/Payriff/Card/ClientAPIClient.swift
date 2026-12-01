@@ -118,6 +118,9 @@ enum ClientAppID {
 /// - The production transport pins Payriff's certificates (CONTRACT §16.15). A refused
 ///   certificate is a `NETWORK_ERROR` that is not retryable ("Payriff's server certificate could
 ///   not be verified."); nothing was sent, and `/pay` is not retried.
+/// - When the order asks for device attestation (CONTRACT §21), every `/pay` HTTP attempt, the
+///   retries included, carries a fresh App Attest assertion or `X-Integrity-Error`. Without it
+///   the requests are exactly as before.
 /// - Nothing secret is logged. Headers and bodies are logged only in debug builds, with every
 ///   secret redacted (``HTTPLog``).
 struct ClientAPIClient: Sendable {
@@ -131,6 +134,11 @@ struct ClientAPIClient: Sendable {
     static let ordersPath = "/api/v3/client/orders"
     static let successCode = "00000"
     static let invalidRequestCode = "15400"
+    /// `/pay` answers about device attestation, each with HTTP 403 (CONTRACT §21.6): the device
+    /// failed it, Payriff does not know the App Attest key, or the attestation is required.
+    static let deviceRejectedCode = "14030"
+    static let attestKeyUnknownCode = "14031"
+    static let attestationRequiredCode = "14032"
 
     /// The API base URL without a trailing slash.
     let baseURL: String
@@ -143,28 +151,61 @@ struct ClientAPIClient: Sendable {
     /// every secret redacted (CONTRACT §11, ``HTTPLog``). The SDK sets it in debug builds only.
     var logsHTTPDetails = false
 
+    /// The lower-cased host of ``baseURL``, such as `api.payriff.com`: the Keychain account of the
+    /// App Attest key (CONTRACT §21.5).
+    var apiHost: String {
+        URLComponents(string: baseURL)?.host?.lowercased() ?? baseURL
+    }
+
+    /// An order, with what its `mobileAttestation` asks for (CONTRACT §21.2), which
+    /// ``PayriffClientOrder`` does not expose.
+    struct OrderRead: Sendable {
+        let order: PayriffClientOrder
+        /// `nil` when the order asks for no device attestation.
+        let attestation: OrderAttestation?
+    }
+
     /// `GET /api/v3/client/orders/{orderId}`.
     func order(_ orderId: String) async -> Result<PayriffClientOrder, PayriffError> {
+        await readOrder(orderId).map(\.order)
+    }
+
+    /// `GET /api/v3/client/orders/{orderId}`, with the order's `mobileAttestation`.
+    func readOrder(_ orderId: String) async -> Result<OrderRead, PayriffError> {
         let requested = orderId.trimmingCharacters(in: .whitespacesAndNewlines)
         return await get(orderId, suffix: "").map { body in
-            Self.parseOrder(Self.payload(body), requestedOrderId: requested)
+            let payload = Self.payload(body)
+            return OrderRead(
+                order: Self.parseOrder(payload, requestedOrderId: requested),
+                attestation: OrderAttestation.parse(payload)
+            )
         }
     }
 
-    /// `POST /api/v3/client/orders/{orderId}/pay` with `{"method":"CARD","encryptedMessage":…}`.
-    func pay(_ orderId: String, card: EncryptedCard, idempotencyKey: String) async -> Result<CardNextAction, PayriffError> {
-        await pay(orderId, body: Self.payBody(card), wrappedKey: card.wrappedKey, idempotencyKey: idempotencyKey)
+    /// `POST /api/v3/client/orders/{orderId}/pay` with `{"method":"CARD","encryptedMessage":…}`,
+    /// and the device attestation of `attestation` on every attempt (CONTRACT §21.1).
+    func pay(_ orderId: String, card: EncryptedCard, idempotencyKey: String, attestation: PayAttestation? = nil) async -> Result<CardNextAction, PayriffError> {
+        await pay(orderId, body: Self.payBody(card), wrappedKey: card.wrappedKey, idempotencyKey: idempotencyKey, attestation: attestation)
     }
 
     /// `POST /api/v3/client/orders/{orderId}/pay` with a wallet's token (CONTRACT §17.7):
     /// `{"method":"APPLE_PAY","encryptedMessage":…}`, the token exactly as the wallet returned it,
-    /// and no `x-secret-key`. Retries resend the identical bytes with the same idempotency key.
-    func pay(_ orderId: String, wallet token: WalletToken, idempotencyKey: String) async -> Result<CardNextAction, PayriffError> {
-        await pay(orderId, body: Self.payBody(token), wrappedKey: nil, idempotencyKey: idempotencyKey)
+    /// and no `x-secret-key`. Retries resend the identical bytes with the same idempotency key, and
+    /// each attempt gets the device attestation of `attestation` (CONTRACT §21.1).
+    func pay(_ orderId: String, wallet token: WalletToken, idempotencyKey: String, attestation: PayAttestation? = nil) async -> Result<CardNextAction, PayriffError> {
+        await pay(orderId, body: Self.payBody(token), wrappedKey: nil, idempotencyKey: idempotencyKey, attestation: attestation)
     }
 
     /// `POST /pay` with `body`; `x-secret-key` only for a card (`wrappedKey`).
-    private func pay(_ orderId: String, body: Data, wrappedKey: String?, idempotencyKey: String) async -> Result<CardNextAction, PayriffError> {
+    ///
+    /// With `attestation`, every HTTP attempt gets a fresh assertion (or `X-Integrity-Error`) right
+    /// before it is sent. The answers of CONTRACT §21.6 come before the §16.3 mapping:
+    /// - HTTP 403 `14030`: `DEVICE_COMPROMISED`;
+    /// - HTTP 403 `14031` (with `attestation`): the key is deleted and `/pay` is sent once more,
+    ///   with the same bytes and idempotency key and a fresh assertion of a new key; a second
+    ///   `14031` is `DEVICE_COMPROMISED`;
+    /// - HTTP 403 `14032`: the §16.3 mapping, and a warning.
+    private func pay(_ orderId: String, body: Data, wrappedKey: String?, idempotencyKey: String, attestation: PayAttestation?) async -> Result<CardNextAction, PayriffError> {
         let path: String
         switch Self.path(orderId, suffix: "/pay") {
         case .success(let value): path = value
@@ -177,9 +218,57 @@ struct ClientAPIClient: Sendable {
         if let wrappedKey { request.setValue(wrappedKey, forHTTPHeaderField: "x-secret-key") }
         request.setValue(idempotencyKey, forHTTPHeaderField: "X-Idempotency-Key")
         request.httpBody = body
-        return await execute(request, retryNetworkOnce: true).map { body in
+        // CONTRACT §21.3: the order id of the binding is the trimmed id of the path.
+        let boundOrderId = orderId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let client = self
+        var attemptHeaders: AttemptHeaders?
+        if let attestation {
+            attemptHeaders = { await attestation.headers(orderId: boundOrderId, client: client) }
+        }
+        var answer = await execute(request, retryNetworkOnce: true, attemptHeaders: attemptHeaders, mapFailure: Self.mapPayError(httpStatus:body:))
+        if let attestation, case .failure(let error) = answer, Self.isAttestationAnswer(error, code: Self.attestKeyUnknownCode) {
+            Log.warning("POST /pay: Payriff does not know this device's App Attest key (\(Self.attestKeyUnknownCode)); registering a new key and sending once more.")
+            attestation.keyWasUnknown(host: apiHost)
+            answer = await execute(request, retryNetworkOnce: true, attemptHeaders: attemptHeaders, mapFailure: Self.mapPayError(httpStatus:body:))
+            if case .failure(let again) = answer, Self.isAttestationAnswer(again, code: Self.attestKeyUnknownCode) {
+                Log.warning("POST /pay: Payriff does not know this device's new App Attest key either (\(Self.attestKeyUnknownCode)).")
+                answer = .failure(.deviceRefusedByPayriff(payriffCode: Self.attestKeyUnknownCode))
+            }
+        }
+        if case .failure(let error) = answer, Self.isAttestationAnswer(error, code: Self.attestationRequiredCode) {
+            Log.warning("Payriff requires device attestation for this payment (\(Self.attestationRequiredCode)).")
+        }
+        return answer.map { body in
             CardNextAction(payload: Self.payload(body))
         }
+    }
+
+    /// `POST /api/v3/client/orders/{orderId}/app-attest-key` (CONTRACT §21.5): registers an App
+    /// Attest key with `{"keyId":"…","attestation":"<standard base64>"}`. It carries the headers
+    /// of every request and `Content-Type: application/json`, but no `x-secret-key` and no
+    /// `X-Idempotency-Key`. One request: neither HTTP 429 nor a network error is retried.
+    func registerAppAttestKey(_ orderId: String, keyId: String, attestation: Data) async -> Result<Void, PayriffError> {
+        let path: String
+        switch Self.path(orderId, suffix: "/app-attest-key") {
+        case .success(let value): path = value
+        case .failure(let error): return .failure(error)
+        }
+        guard var request = makeRequest(path: path, method: "POST", timeout: Self.postTimeout) else {
+            return .failure(.invalidOrder("orderId does not form a valid URL."))
+        }
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = Self.appAttestKeyBody(keyId: keyId, attestation: attestation)
+        return await execute(request, retryNetworkOnce: false, retriesRateLimit: false).map { _ in () }
+    }
+
+    /// The key registration body: `{"keyId":"…","attestation":"<standard base64>"}`.
+    static func appAttestKeyBody(keyId: String, attestation: Data) -> Data {
+        Data(JSONValue.object([("keyId", .string(keyId)), ("attestation", .string(attestation.base64EncodedString()))]).serialized.utf8)
+    }
+
+    /// Whether `error` is the HTTP 403 `/pay` answer with Payriff's `code`.
+    static func isAttestationAnswer(_ error: PayriffError, code: String) -> Bool {
+        error.httpStatus == 403 && error.payriffCode == code
     }
 
     /// `GET /api/v3/client/orders/{orderId}/three-ds`, with a 60 s timeout (CONTRACT §19.1).
@@ -262,9 +351,21 @@ struct ClientAPIClient: Sendable {
         return request
     }
 
-    /// Sends `request`, retrying 429 (and, for `/pay`, one network error) with the same request,
-    /// and returns the body of a success envelope.
-    private func execute(_ request: URLRequest, retryNetworkOnce: Bool) async -> Result<Data, PayriffError> {
+    /// The headers of one HTTP attempt, made right before it is sent: the device attestation of
+    /// `/pay` (CONTRACT §21.1), fresh for every attempt.
+    typealias AttemptHeaders = @Sendable () async -> [(name: String, value: String)]
+
+    /// Sends `request`, retrying 429 (unless `retriesRateLimit` is off) and, for `/pay`, one
+    /// network error with the same request, and returns the body of a success envelope. Before
+    /// each attempt, the headers of `attemptHeaders` are added, so that each one gets fresh ones;
+    /// the body and the other headers stay the same. `mapFailure` maps a failed response.
+    private func execute(
+        _ request: URLRequest,
+        retryNetworkOnce: Bool,
+        retriesRateLimit: Bool = true,
+        attemptHeaders: AttemptHeaders? = nil,
+        mapFailure: (Int?, Data) -> PayriffError = ClientAPIClient.mapError(httpStatus:body:)
+    ) async -> Result<Data, PayriffError> {
         let method = request.httpMethod ?? "GET"
         // The URL as every log entry shows it (CONTRACT §11): long path segments, such as the
         // order id, shortened.
@@ -272,15 +373,21 @@ struct ClientAPIClient: Sendable {
         var rateLimitRetries = 0
         var retriedNetwork = false
         while true {
+            var sent = request
+            if let attemptHeaders {
+                for header in await attemptHeaders() {
+                    sent.setValue(header.value, forHTTPHeaderField: header.name)
+                }
+            }
             let status: Int
             let body: Data
             do {
-                if logsHTTPDetails { Log.debug(HTTPLog.requestEntry(request)) }
-                let (data, response) = try await transport.sendWithoutRedirects(request)
+                if logsHTTPDetails { Log.debug(HTTPLog.requestEntry(sent)) }
+                let (data, response) = try await transport.sendWithoutRedirects(sent)
                 guard let http = response as? HTTPURLResponse else {
-                    return .failure(Self.mapError(httpStatus: nil, body: Data()))
+                    return .failure(mapFailure(nil, Data()))
                 }
-                if logsHTTPDetails { Log.debug(HTTPLog.responseEntry(http, body: data, of: request)) }
+                if logsHTTPDetails { Log.debug(HTTPLog.responseEntry(http, body: data, of: sent)) }
                 status = http.statusCode
                 body = data
             } catch {
@@ -295,18 +402,18 @@ struct ClientAPIClient: Sendable {
                 Log.warning("\(method) \(url) failed: \(mapped.code.rawValue)")
                 return .failure(mapped)
             }
-            if status == 429, rateLimitRetries < Self.rateLimitBackoff.count {
+            if status == 429, retriesRateLimit, rateLimitRetries < Self.rateLimitBackoff.count {
                 let delay = Self.rateLimitBackoff[rateLimitRetries]
                 rateLimitRetries += 1
                 Log.warning("\(method) \(url) -> HTTP 429; retry \(rateLimitRetries) of \(Self.rateLimitBackoff.count) in \(Int(delay)) s.")
-                guard await sleep(delay) else { return .failure(Self.mapError(httpStatus: status, body: body)) }
+                guard await sleep(delay) else { return .failure(mapFailure(status, body)) }
                 continue
             }
             if (200...299).contains(status), Self.envelopeCode(body) == Self.successCode {
                 Log.debug("\(method) \(url) -> HTTP \(status)")
                 return .success(body)
             }
-            let error = Self.mapError(httpStatus: status, body: body)
+            let error = mapFailure(status, body)
             Log.warning("\(method) \(url) -> HTTP \(status): \(error.code.rawValue)\(error.payriffCode.map { " (\($0))" } ?? "")")
             return .failure(error)
         }
@@ -378,6 +485,17 @@ struct ClientAPIClient: Sendable {
             let suffix = httpStatus.map { " (HTTP \($0))" } ?? ""
             return error(.paymentFailed, "The payment failed\(suffix).", retryable: true)
         }
+    }
+
+    /// Maps a failed `/pay` response: HTTP 403 with code `14030` (the device failed its
+    /// attestation, CONTRACT §21.6) is `DEVICE_COMPROMISED`; anything else maps as
+    /// ``mapError(httpStatus:body:)`` does.
+    static func mapPayError(httpStatus: Int?, body: Data) -> PayriffError {
+        let error = mapError(httpStatus: httpStatus, body: body)
+        if isAttestationAnswer(error, code: deviceRejectedCode) {
+            return .deviceRefusedByPayriff(payriffCode: deviceRejectedCode)
+        }
+        return error
     }
 
     /// No response: `NETWORK_ERROR`; an oversized body counts as a failed response. A refused

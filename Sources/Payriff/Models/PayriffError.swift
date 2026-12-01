@@ -45,9 +45,10 @@ public struct PayriffError: Error, Sendable, Hashable, LocalizedError, CustomStr
         case unexpectedResponse = "UNEXPECTED_RESPONSE"
         /// The device is jailbroken, or a hooking tool such as Frida or, in an App Store or
         /// TestFlight build, a debugger was found (CONTRACT §16.16), and
-        /// ``PayriffConfig/allowCompromisedDevices`` is off or, outside debug builds, ignored.
-        /// Nothing was sent. Not retryable and not fatal: the order can still be paid on another
-        /// device.
+        /// ``PayriffConfig/allowCompromisedDevices`` is off or, outside debug builds, ignored;
+        /// nothing was sent. Also when Payriff's server refused the device's attestation (HTTP 403
+        /// with ``PayriffError/payriffCode`` `14030`, or `14031` twice); the payment was not made.
+        /// Not retryable and not fatal: the order can still be paid on another device.
         case deviceCompromised = "DEVICE_COMPROMISED"
         /// Apple Pay failed (CONTRACT §17.11): its sheet could not be shown, for example without
         /// the Apple Pay capability or with another merchant identifier, or it returned no payment
@@ -196,6 +197,13 @@ extension PayriffError {
         code: .deviceCompromised,
         message: "Card payments are not available on this device."
     )
+
+    /// Payriff refused the device at `/pay` (CONTRACT §21.6): HTTP 403 with `payriffCode` `14030`,
+    /// or `14031` again after a new key. The message of a compromised device; not retryable, not
+    /// fatal.
+    static func deviceRefusedByPayriff(payriffCode: String) -> PayriffError {
+        PayriffError(code: .deviceCompromised, message: deviceCompromised.message, httpStatus: 403, payriffCode: payriffCode)
+    }
 
     /// `WALLET_FAILED` (CONTRACT §17.11): not retryable, not fatal.
     static func walletFailed(_ message: String) -> PayriffError {

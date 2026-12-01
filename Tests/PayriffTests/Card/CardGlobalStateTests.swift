@@ -158,7 +158,8 @@ extension GlobalStateTests {
                 },
                 // Logged in plain with the details; a fixed one cannot contain the CVV by chance.
                 makeIdempotencyKey: { CardFlowHarness.idempotencyKey },
-                checkDevice: { nil }
+                checkDevice: { nil },
+                appAttestor: AttestationFixture().attestor
             ),
             ui: ui
         )

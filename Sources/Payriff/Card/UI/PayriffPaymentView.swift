@@ -173,6 +173,9 @@ public final class PayriffPaymentView: UIView {
     private var reportedFittingHeight: CGFloat?
     /// The order whose Apple Pay decision was logged; it is logged once per order (CONTRACT §17.3).
     private var loggedApplePayOrderId: String?
+    /// What the loaded order's `mobileAttestation` asks for (CONTRACT §21.2): an Apple Pay payment
+    /// sends it with the token. A card payment reads the order again and takes it from there.
+    private(set) var orderAttestation: OrderAttestation?
 
     /// Whether the view forces a right-to-left layout because its language is Arabic
     /// (CONTRACT §19.3).
@@ -716,18 +719,21 @@ public final class PayriffPaymentView: UIView {
 
     /// Reads the order. With a valid Apple Pay configuration the device check runs first, at once
     /// (CONTRACT §20.3): on a yes the Apple Pay button shows now, disabled until the order arrives.
+    /// An order that asks for device attestation warms App Attest up in the background (CONTRACT
+    /// §21.2).
     private func loadOrder() {
         loadGeneration += 1
         let generation = loadGeneration
         state.orderWillLoad()
+        orderAttestation = nil
         state.deviceCanPayWithApplePay = Payriff.applePayDeviceCheck()
         render()
         let orderId = orderId
         let clientSecret = clientSecret
         loadTask = Task { [weak self] in
-            let result: Result<PayriffClientOrder, PayriffError>
+            let result: Result<ClientAPIClient.OrderRead, PayriffError>
             do throws(PayriffError) {
-                result = .success(try await Payriff.retrieveOrder(orderId: orderId, clientSecret: clientSecret))
+                result = .success(try await Payriff.readOrder(orderId: orderId, clientSecret: clientSecret, preparingAttestation: true))
             } catch {
                 result = .failure(error)
             }
@@ -735,9 +741,11 @@ public final class PayriffPaymentView: UIView {
         }
     }
 
-    private func orderDidLoad(_ result: Result<PayriffClientOrder, PayriffError>, generation: Int) {
+    private func orderDidLoad(_ read: Result<ClientAPIClient.OrderRead, PayriffError>, generation: Int) {
         guard generation == loadGeneration else { return }
         loadTask = nil
+        let result = read.map(\.order)
+        orderAttestation = try? read.get().attestation
         let fatal = state.orderDidLoad(result)
         if case .success(let order) = result { decideApplePay(for: order) }
         render()
@@ -771,6 +779,7 @@ public final class PayriffPaymentView: UIView {
         loadGeneration += 1
         loadTask = nil
         state.orderDidChange()
+        orderAttestation = nil
         render()
         if window != nil { appear() }
     }
@@ -814,6 +823,7 @@ public final class PayriffPaymentView: UIView {
             request,
             orderId: orderId,
             clientSecret: clientSecret,
+            attestation: orderAttestation,
             anchor: self,
             presenter: presenter,
             language: form.effectiveLanguage,
