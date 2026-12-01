@@ -1,30 +1,56 @@
 name: Release
 
-# Swift Package Manager resolves versions from git tags, so a version tag (for example
-# 1.0.0-rc.1) is the release. This workflow checks it and creates the GitHub release.
+# Swift Package Manager resolves versions from git tags, so a version tag (for example 1.1.0) is the
+# release. This workflow checks the tag and creates its GitHub release from the CHANGELOG. It runs on
+# Linux, so it never waits for a macOS runner; the tests run in CI on macOS for every push to main.
+# A push to main also creates the GitHub release of any earlier version tag that has none, for example
+# after a run that was cancelled.
 on:
   push:
     tags: ['[0-9]+.[0-9]+.[0-9]+*']
+    branches: [main]
 
 permissions:
   contents: write
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
   release:
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: The tag must match Payriff.version
+        if: github.ref_type == 'tag'
         run: grep -q "public static let version = \"$GITHUB_REF_NAME\"" Sources/Payriff/Payriff.swift || { echo "::error::Tag $GITHUB_REF_NAME does not match Payriff.version"; exit 1; }
-      - name: Use the newest Xcode on the runner
-        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
-      - run: swift test
-      - name: Release notes from the CHANGELOG
-        run: awk '/^## /{n++} n==1' CHANGELOG.md | tail -n +2 > "$RUNNER_TEMP/notes.md"
-      - name: GitHub release
+      - name: GitHub releases for version tags that have none
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          flags=""
-          case "$GITHUB_REF_NAME" in *-*) flags="--prerelease" ;; esac
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" $flags
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            tags="$GITHUB_REF_NAME"
+          else
+            tags=$(git tag --list '[0-9]*.[0-9]*.[0-9]*' --sort=v:refname)
+          fi
+          # Only the highest stable version is marked as the latest release.
+          highest=$(git tag --list '[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | grep -v -- - | head -1)
+          for tag in $tags; do
+            if gh release view "$tag" >/dev/null 2>&1; then continue; fi
+            notes="$RUNNER_TEMP/notes-$tag.md"
+            awk -v v="[$tag]" '/^## /{ p = (index($0, "## " v) == 1) } p' CHANGELOG.md | tail -n +2 > "$notes"
+            if [ ! -s "$notes" ]; then
+              echo "::warning::No CHANGELOG section for $tag; no release created."
+              continue
+            fi
+            flags="--latest=false"
+            case "$tag" in
+              *-*) flags="$flags --prerelease" ;;
+              "$highest") flags="--latest=true" ;;
+            esac
+            git show-ref --tags --verify --quiet "refs/tags/$tag" || continue
+            gh release create "$tag" --verify-tag --title "$tag" --notes-file "$notes" $flags
+          done
