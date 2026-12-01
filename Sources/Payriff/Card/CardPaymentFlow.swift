@@ -149,6 +149,9 @@ final class CardPaymentFlow: SheetFlowHandling {
     private var isSheetPresented = false
     private var isConfirmingClose = false
     private var isShowingPageLoadError = false
+    /// The main frame requested the gateway callback: the sheet shows the verifying loader from
+    /// then on, and the web view is not shown again (CONTRACT §16.8, revision 13).
+    private var isAfterCallback = false
     private var initialSheetRequest: URLRequest?
     private var hasCommittedPage = false
     private var lastCommittedURL: URL?
@@ -473,6 +476,7 @@ final class CardPaymentFlow: SheetFlowHandling {
             // A poll that ended without a final status lets a later terminal signal start a new one.
             if case .final = outcome {} else if self.statusPollGeneration == generation {
                 self.statusPoll = nil
+                self.statusPollEndedUnderLoader(outcome)
             }
             return outcome
         }
@@ -515,10 +519,31 @@ final class CardPaymentFlow: SheetFlowHandling {
         resolveSheet(.finalStatus(snapshot))
     }
 
+    /// Status polling ended without a final status while the sheet still shows the verifying
+    /// loader after the callback (CONTRACT §16.8, revision 13). No navigation came, and the close
+    /// button is disabled under the loader, so the sheet closes now with the polling's result, as
+    /// after a navigation; it never stays as a loader that cannot be closed.
+    private func statusPollEndedUnderLoader(_ outcome: StatusPollOutcome) {
+        guard sheetState == .active, isShowingCallbackLoader else { return }
+        Log.warning("Status polling ended without a final status after Payriff's callback; closing the 3-D Secure sheet.")
+        sheetState = .ending
+        let result = pollResult(outcome)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.dismissSheetIfNeeded()
+            self.resolveSheet(.closed(result))
+        }
+    }
+
+    /// The result of status polling; see ``pollResult(_:)``.
+    private func pollToResult() async -> PayriffResult {
+        pollResult(await startStatusPollIfNeeded().value)
+    }
+
     /// The result of status polling: a final status maps through CONTRACT §8.2, a timeout is
     /// `pending(notFinal)`, and a failure that is not a network error `pending(verificationFailed)`.
-    private func pollToResult() async -> PayriffResult {
-        switch await startStatusPollIfNeeded().value {
+    private func pollResult(_ outcome: StatusPollOutcome) -> PayriffResult {
+        switch outcome {
         case .final(let snapshot):
             return finalResult(snapshot)
         case .timedOut:
@@ -589,6 +614,7 @@ final class CardPaymentFlow: SheetFlowHandling {
         lastCommittedURL = nil
         failedURL = nil
         isShowingPageLoadError = false
+        isAfterCallback = false
         let outcome: SheetOutcome = await withCheckedContinuation { continuation in
             sheetContinuation = continuation
             sheetState = .active
@@ -662,6 +688,7 @@ final class CardPaymentFlow: SheetFlowHandling {
             return .allow
         case .allowCallback:
             // Never cancelled: this request carries the bank's answer to Payriff.
+            callbackWasRequested()
             return .allow
         case .finish:
             Log.info("3-D Secure ended: the navigation after Payriff's callback was cancelled.")
@@ -674,6 +701,26 @@ final class CardPaymentFlow: SheetFlowHandling {
         case .block:
             return .cancel
         }
+    }
+
+    /// The main frame requests the gateway callback (CONTRACT §16.8, revision 13): the sheet
+    /// switches to the verifying loader at once, and status polling starts. The callback still
+    /// loads under the loader, and the web view is not shown again in this step, so the page the
+    /// callback redirects to (the merchant's return page or Payriff's result page) never appears.
+    /// The next main-frame navigation still ends the flow, and a final status closes the sheet.
+    private func callbackWasRequested() {
+        if !isAfterCallback || isShowingPageLoadError {
+            isAfterCallback = true
+            isShowingPageLoadError = false
+            ui.showThreeDSVerifying()
+        }
+        startStatusPollIfNeeded()
+    }
+
+    /// Whether the verifying loader covers the sheet after the callback: its close button is
+    /// disabled then (CONTRACT §9.1).
+    private var isShowingCallbackLoader: Bool {
+        isAfterCallback && !isShowingPageLoadError
     }
 
     func windowRequested(to url: URL?) {
@@ -725,7 +772,13 @@ final class CardPaymentFlow: SheetFlowHandling {
     func retry() {
         guard sheetState == .active, isShowingPageLoadError else { return }
         isShowingPageLoadError = false
-        ui.showThreeDSContent()
+        if isAfterCallback {
+            // CONTRACT §16.8 (revision 13): the web view is not shown again after the callback.
+            ui.showThreeDSVerifying()
+            startStatusPollIfNeeded()
+        } else {
+            ui.showThreeDSContent()
+        }
         if !hasCommittedPage, let initialSheetRequest {
             ui.loadThreeDS(initialSheetRequest)
         } else if let url = failedURL ?? lastCommittedURL {
@@ -736,7 +789,9 @@ final class CardPaymentFlow: SheetFlowHandling {
     }
 
     func requestClose() {
-        guard sheetState == .active, !isConfirmingClose else { return }
+        // Under the loader after the callback the close button is disabled; a swipe-down is
+        // ignored too, as while the close check runs.
+        guard sheetState == .active, !isConfirmingClose, !isShowingCallbackLoader else { return }
         isConfirmingClose = true
         ui.confirmThreeDSClose { [weak self] confirmed in
             guard let self else { return }

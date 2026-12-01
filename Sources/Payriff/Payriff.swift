@@ -19,7 +19,7 @@ import Foundation
 @MainActor
 public enum Payriff {
     /// The SDK version.
-    public static let version = "1.0.0-rc.8"
+    public static let version = "1.0.0-rc.9"
 
     /// Whether this device can run the SDK's payments (CONTRACT §18.8), so your app can offer
     /// another way to pay where it cannot. Always `true` on iOS: the package requires iOS 16, and

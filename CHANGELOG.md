@@ -1,3 +1,11 @@
+## [1.0.0-rc.9] - 2026-12-01
+
+The 3-D Secure sheet after the bank step (CONTRACT revision 13, §16.8).
+
+### Changed
+
+- After the bank step the 3-D Secure sheet shows only the loader until it closes. As soon as the bank's page sends the customer to Payriff's callback, the sheet shows "Checking payment…" over the page and starts checking the status; the callback still loads underneath, and the page it leads to (your return page or Payriff's result page) never appears. As before, the next page ends the step and a final status closes the sheet. The close button is disabled under the loader; should no page follow and the status not become final within the 120 s of checking, the sheet closes with `pending(notFinal)`.
+
 ## [1.0.0-rc.8] - 2026-12-01
 
 The Apple Pay button no longer waits for the order (CONTRACT revision 12, §20.3). Placement and height stay as in rc.7.

@@ -69,7 +69,7 @@ Or add it to `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/PayRiff/payriff-ios", exact: "1.0.0-rc.8"),
+    .package(url: "https://github.com/PayRiff/payriff-ios", exact: "1.0.0-rc.9"),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [
@@ -78,7 +78,7 @@ targets: [
 ]
 ```
 
-`1.0.0-rc.8` is the release candidate of 1.0.0. In Xcode choose the **Exact Version** rule with `1.0.0-rc.8`. After 1.0.0, use `from: "1.0.0"` (the **Up to Next Major Version** rule).
+`1.0.0-rc.9` is the release candidate of 1.0.0. In Xcode choose the **Exact Version** rule with `1.0.0-rc.9`. After 1.0.0, use `from: "1.0.0"` (the **Up to Next Major Version** rule).
 
 ### CocoaPods (coming soon)
 

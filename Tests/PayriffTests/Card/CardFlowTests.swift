@@ -310,8 +310,66 @@ struct CardFlowTests {
         let result = try await harness.finish()
         #expect(result == .declined(Self.paid(.declined)))
         let loaded = try #require(harness.ui.loadedRequests.first)
-        #expect(harness.ui.events == [.present, .load(loaded), .dismiss])
+        // Revision 13: the callback switched the sheet to the verifying loader.
+        #expect(harness.ui.events == [.present, .load(loaded), .verifying, .dismiss])
         #expect(harness.api.requests(.status).count == 1)
+    }
+
+    @Test("Revision 13: when the main frame requests the callback, the sheet shows the verifying loader at once and polling starts; the callback still loads, and the web content is not shown again, also after Try again")
+    func callbackLoader() async throws {
+        let harness = CardFlowHarness([
+            .order: [Bodies.order()],
+            .pay: [Bodies.challenge],
+            .status: [Bodies.status("PENDING"), Bodies.status("APPROVED")],
+        ], clock: FakeClock(autoAdvance: false))
+        harness.start()
+        try await harness.waitForSheet()
+        let flow = harness.flow
+        // A subframe request to the callback changes nothing on screen.
+        #expect(flow.decideNavigation(to: Bodies.callback, isMainFrame: false, inPopup: false) == .allow)
+        #expect(!harness.ui.events.contains(.verifying) && harness.api.requests(.status).isEmpty)
+
+        // The main frame requests it: the loader at once, and status polling.
+        #expect(flow.decideNavigation(to: Bodies.callback, isMainFrame: true, inPopup: false) == .allow, "the callback still loads")
+        #expect(harness.ui.events.last == .verifying)
+        try await waitUntil(timeout: 10, "the first status") { harness.api.requests(.status).count == 1 && harness.clock.pendingSleepers == 1 }
+        // The callback's page loads under the loader; another callback changes nothing.
+        flow.pageDidCommit(Bodies.callback)
+        flow.pageDidFinish(Bodies.callback)
+        _ = flow.decideNavigation(to: Bodies.callback, isMainFrame: true, inPopup: false)
+        #expect(harness.ui.count(.verifying) == 1 && !harness.ui.events.contains(.content))
+        // The close button is disabled under the loader, and a swipe-down is ignored.
+        flow.requestClose()
+        #expect(!harness.ui.events.contains(.confirmClose))
+
+        // A failed load shows the page-load error, which can be closed; Try again shows the
+        // loader again, never the page.
+        flow.pageDidFail(NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut), failingURL: Bodies.callback)
+        #expect(harness.ui.events.last == .pageLoadError)
+        flow.retry()
+        #expect(Array(harness.ui.events.suffix(2)) == [.verifying, .load(URLRequest(url: Bodies.callback))])
+        #expect(!harness.ui.events.contains(.content), "the web content is not shown again in this step")
+
+        // The next main-frame navigation still ends the flow, and polling gives the result.
+        #expect(flow.decideNavigation(to: Bodies.merchantReturn, isMainFrame: true, inPopup: false) == .cancel)
+        harness.clock.advance(by: CardPaymentFlow.statusPollInterval)
+        #expect(try await harness.finish() == .success(Self.paid()))
+        #expect(harness.ui.count(.dismiss) == 1)
+        #expect(harness.api.requests(.status).count == 2, "one poll, started with the loader")
+    }
+
+    @Test("Revision 13: polling that ends without a final status while the loader shows closes the sheet with pending(notFinal); it never stays as a loader that cannot be closed")
+    func callbackLoaderPollingEnds() async throws {
+        let harness = CardFlowHarness([.order: [Bodies.order()], .pay: [Bodies.challenge], .status: [Bodies.status("PENDING")]])
+        harness.start()
+        try await harness.waitForSheet()
+        _ = harness.flow.decideNavigation(to: Bodies.callback, isMainFrame: true, inPopup: false)
+        harness.flow.pageDidFinish(Bodies.callback)
+        // Nothing navigates, and every status is PENDING until polling stops after 120 s.
+        #expect(try await harness.finish() == .pending(Self.paid(.pending), reason: .notFinal))
+        #expect(harness.ui.count(.verifying) == 1 && harness.ui.count(.dismiss) == 1)
+        #expect(!harness.ui.events.contains(.confirmClose))
+        #expect(harness.clock.now >= CardPaymentFlow.statusPollTimeout - CardPaymentFlow.statusPollInterval)
     }
 
     @Test("Close: confirmation, the verifying overlay, one status check; non-final is pending(notFinal), never cancelled")

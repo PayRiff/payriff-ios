@@ -115,6 +115,40 @@ struct PaymentSheetTests {
         #expect(sheet.isTornDown)
     }
 
+    @Test("CONTRACT §16.8 (revision 13): once the main frame's callback is allowed, the verifying loader covers the web view and the close button is disabled; the page after the callback never shows")
+    func loaderAfterCallback() async throws {
+        let harness = SheetHarness(status: "APPROVED")
+        harness.start()
+        try await waitUntil(timeout: 20, "3DS sheet") { harness.ui.sheet.flow != nil }
+        let page = harness.ui.sheet.rootPage
+        page.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        #expect(page.overlay == nil && !page.webView.accessibilityElementsHidden && page.closeButton.isEnabled, "the bank's page shows")
+
+        #expect(harness.flow.decideNavigation(to: CardBodies.callback, isMainFrame: true, inPopup: false) == .allow, "the callback still loads")
+        let loader = try #require(page.overlay as? ProgressOverlayView)
+        #expect(loader.message == "Checking payment…")
+        #expect(!page.closeButton.isEnabled)
+        // The web view is hidden: under the opaque loader, and from VoiceOver.
+        page.view.layoutIfNeeded()
+        let webView = page.webView.convert(page.webView.bounds, to: page.view)
+        #expect(!webView.isEmpty && loader.frame.contains(webView), "\(loader.frame) covers \(webView)")
+        var alpha: CGFloat = 0
+        loader.backgroundColor?.getWhite(nil, alpha: &alpha)
+        #expect(alpha == 1, "opaque")
+        #expect(page.webView.accessibilityElementsHidden)
+
+        // The callback's page loads under the loader, and the next main-frame navigation (the
+        // merchant's return page) is cancelled and ends the flow: the web view never shows again.
+        harness.flow.pageDidCommit(CardBodies.callback)
+        harness.flow.pageDidFinish(CardBodies.callback)
+        #expect(harness.flow.decideNavigation(to: CardBodies.merchantReturn, isMainFrame: true, inPopup: false) == .cancel)
+        #expect(page.overlay === loader)
+        harness.statusGate.open()
+        try await waitUntil(timeout: 20, "result") { harness.result != nil }
+        #expect(harness.result?.isSuccess == true)
+        #expect(harness.ui.sheet.isTornDown)
+    }
+
     @Test("WKWebView's content-process termination reaches the flow: the page-load error, Try again shows the page again")
     func contentProcessTerminationHook() async throws {
         let harness = SheetHarness(status: "PENDING")
