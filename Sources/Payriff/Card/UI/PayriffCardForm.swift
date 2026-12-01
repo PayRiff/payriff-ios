@@ -409,12 +409,14 @@ public final class PayriffCardForm: UIView {
         guard window != nil else { return }
         applyLanguage()
         let center = NotificationCenter.default
-        for name in [UIScene.willDeactivateNotification, UIScene.didEnterBackgroundNotification] {
-            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
-                let scene = notification.object as? UIScene
-                MainActor.assumeIsolated { self?.sceneWillDeactivate(scene) }
-            })
-        }
+        observers.append(center.addObserver(forName: UIScene.willDeactivateNotification, object: nil, queue: .main) { [weak self] notification in
+            let scene = notification.object as? UIScene
+            MainActor.assumeIsolated { self?.sceneWillDeactivate(scene) }
+        })
+        observers.append(center.addObserver(forName: UIScene.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] notification in
+            let scene = notification.object as? UIScene
+            MainActor.assumeIsolated { self?.sceneDidEnterBackground(scene) }
+        })
         observers.append(center.addObserver(forName: UIScene.didActivateNotification, object: nil, queue: .main) { [weak self] notification in
             let scene = notification.object as? UIScene
             MainActor.assumeIsolated { self?.sceneDidActivate(scene) }
@@ -426,8 +428,23 @@ public final class PayriffCardForm: UIView {
         return scene === own
     }
 
+    /// Whether one of the SDK's Apple Pay sheets is up (internal for tests).
+    var isApplePaySheetUp: @MainActor () -> Bool = { ApplePaySheetPresence.shared.isUp }
+
     /// Covers the form while its scene is inactive, so app-switcher snapshots show no card data.
+    /// Not while the SDK's Apple Pay sheet is up: the sheet itself makes the scene resign active,
+    /// and the page stays visible behind it (CONTRACT §16.0 item 4, revision 15).
     func sceneWillDeactivate(_ scene: AnyObject?) {
+        guard !isApplePaySheetUp() else { return }
+        coverForSnapshot(scene)
+    }
+
+    /// Entering the background always covers the form: the app-switcher snapshot comes next.
+    func sceneDidEnterBackground(_ scene: AnyObject?) {
+        coverForSnapshot(scene)
+    }
+
+    private func coverForSnapshot(_ scene: AnyObject?) {
         guard isOwnScene(scene), privacyCover == nil else { return }
         privacyCover = PrivacyCoverView.cover(self)
     }

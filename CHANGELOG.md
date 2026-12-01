@@ -1,3 +1,9 @@
+## [1.1.1] - 2026-12-01
+
+### Fixed
+
+- The page behind the Apple Pay sheet stays visible. Showing the sheet makes the scene resign active, and the card form's privacy cover then hid the form behind Apple's sheet. While the SDK's Apple Pay sheet is up, resigning active no longer covers the form; entering the background still does, so app-switcher snapshots still show no card data.
+
 ## [1.1.0] - 2026-12-01
 
 Device attestation with Apple's App Attest (CONTRACT revision 14, §21), a pentest requirement. Nothing changes until Payriff's backend asks for it: without that request in the order, the SDK sends exactly the requests of 1.0.0. There is no new API and nothing to code.

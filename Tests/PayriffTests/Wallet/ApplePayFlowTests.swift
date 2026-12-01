@@ -27,6 +27,29 @@ struct ApplePayFlowTests {
         #expect(harness.payment.flow == nil)
     }
 
+    @Test("The sheet counts as up from presenting until it is gone, so the card form stays uncovered behind it (§16.0 item 4)")
+    func presenceWhileTheSheetIsUp() async throws {
+        let harness = ApplePayHarness([.pay: [Bodies.checkStatus]])
+        #expect(!harness.presence.isUp)
+        harness.start()
+        try await waitUntil(timeout: 20, "the sheet") { harness.sheet.isShown }
+        #expect(harness.presence.isUp)
+        harness.sheet.close()
+        #expect(try await harness.finish() == .closed)
+        #expect(!harness.presence.isUp)
+        #expect(harness.presence.count == 0)
+    }
+
+    @Test("A sheet that cannot be shown does not stay counted as up")
+    func presenceWhenTheSheetFails() async throws {
+        let harness = ApplePayHarness([.pay: [Bodies.checkStatus]])
+        harness.sheet.presentSucceeds = false
+        harness.start()
+        _ = try await harness.result()
+        #expect(!harness.presence.isUp)
+        #expect(harness.presence.count == 0)
+    }
+
     @Test("A sheet that cannot be shown is WALLET_FAILED with Apple Pay's message; nothing is sent")
     func presentationFails() async throws {
         let harness = ApplePayHarness([.pay: [Bodies.checkStatus]])

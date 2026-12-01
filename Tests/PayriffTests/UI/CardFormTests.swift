@@ -806,10 +806,22 @@ struct CardFormTests {
         #expect(failure.issues.map(\.field) == [.number, .expiry, .cvv, .holder])
         #expect(failure.issues.first?.message == "Введите номер карты")
 
+        form.isApplePaySheetUp = { false }
         form.sceneWillDeactivate(nil)
         #expect(form.isShowingPrivacyCover)
         form.sceneDidActivate(nil)
         #expect(!form.isShowingPrivacyCover)
+
+        // CONTRACT §16.0 item 4, revision 15: the SDK's Apple Pay sheet makes the scene resign
+        // active; the form stays visible behind it, and entering the background still covers it.
+        form.isApplePaySheetUp = { true }
+        form.sceneWillDeactivate(nil)
+        #expect(!form.isShowingPrivacyCover)
+        form.sceneDidEnterBackground(nil)
+        #expect(form.isShowingPrivacyCover)
+        form.sceneDidActivate(nil)
+        #expect(!form.isShowingPrivacyCover)
+        form.isApplePaySheetUp = { false }
 
         form.setProcessing(true)
         #expect(form.isProcessing)

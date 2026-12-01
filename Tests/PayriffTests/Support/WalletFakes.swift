@@ -411,6 +411,8 @@ final class ApplePayHarness {
     let ui: FakeCardFlowUI
     let sheet: FakeApplePaySheet
     let payment: ApplePayPayment
+    /// This harness's own Apple Pay sheet presence (CONTRACT §16.0 item 4).
+    let presence = ApplePaySheetPresence()
     /// App Attest of fakes, with a manual clock of its own (CONTRACT §21).
     let attestation: AttestationFixture
     private(set) var outcome: ApplePayPayment.Outcome?
@@ -450,6 +452,7 @@ final class ApplePayHarness {
             request: WalletFixtures.request,
             sheet: sheet,
             clock: clock,
+            presence: presence,
             makeFlow: { token in
                 CardPaymentFlow(
                     orderId: "o1",

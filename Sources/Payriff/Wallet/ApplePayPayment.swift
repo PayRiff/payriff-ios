@@ -124,6 +124,9 @@ final class ApplePayPayment: ApplePaySheetEvents {
     let request: ApplePayRequest
     private let sheet: any ApplePaySheet
     private let clock: any PaymentClock
+    /// Marks the sheet as up from presenting until it is gone (CONTRACT §16.0 item 4).
+    private let presence: ApplePaySheetPresence
+    private var holdsPresence = false
     /// Makes the flow that pays an authorized token.
     private let makeFlow: @MainActor (WalletToken) -> CardPaymentFlow
 
@@ -145,12 +148,14 @@ final class ApplePayPayment: ApplePaySheetEvents {
         request: ApplePayRequest,
         sheet: any ApplePaySheet,
         clock: any PaymentClock,
+        presence: ApplePaySheetPresence = .shared,
         makeFlow: @escaping @MainActor (WalletToken) -> CardPaymentFlow
     ) {
         self.orderId = orderId
         self.request = request
         self.sheet = sheet
         self.clock = clock
+        self.presence = presence
         self.makeFlow = makeFlow
     }
 
@@ -159,6 +164,8 @@ final class ApplePayPayment: ApplePaySheetEvents {
         await withCheckedContinuation { continuation in
             outcomeContinuation = continuation
             Log.info("Apple Pay for order \(orderId): presenting the sheet.")
+            presence.begin()
+            holdsPresence = true
             sheet.present(request, events: self) { [weak self] presented in
                 self?.sheetWasPresented(presented)
             }
@@ -166,6 +173,7 @@ final class ApplePayPayment: ApplePaySheetEvents {
     }
 
     private func sheetWasPresented(_ presented: Bool) {
+        if !presented { releasePresence() }
         guard !presented, !hasAuthorized else { return }
         Log.error("The Apple Pay sheet could not be presented; check the merchant identifier and the Apple Pay capability.")
         finish(.finished(.failed(.walletFailed(Self.presentationFailedMessage))))
@@ -283,7 +291,14 @@ final class ApplePayPayment: ApplePaySheetEvents {
         sheet.dismiss { [weak self] in self?.sheetWasDismissed() }
     }
 
+    private func releasePresence() {
+        guard holdsPresence else { return }
+        holdsPresence = false
+        presence.end()
+    }
+
     private func sheetWasDismissed() {
+        releasePresence()
         isSheetDismissed = true
         let waiters = dismissalWaiters
         dismissalWaiters.removeAll()

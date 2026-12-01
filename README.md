@@ -90,7 +90,7 @@ platform :ios, '16.0'
 
 target 'MyApp' do
   use_frameworks!
-  pod 'Payriff', :git => 'https://github.com/PayRiff/payriff-ios.git', :tag => '1.1.0'
+  pod 'Payriff', :git => 'https://github.com/PayRiff/payriff-ios.git', :tag => '1.1.1'
 end
 ```
 
@@ -679,7 +679,7 @@ When Payriff asks for it, every payment proves to Payriff's server that it comes
 
 ## Privacy and screen protection
 
-- **App switcher and screenshots.** While the app is inactive (the app switcher, Control Center, a call or another app in Split View), opaque covers hide the card form and the 3-D Secure sheet, so snapshots never show what the customer typed.
+- **App switcher and screenshots.** While the app is inactive (the app switcher, Control Center, a call or another app in Split View), opaque covers hide the card form and the 3-D Secure sheet, so snapshots never show what the customer typed. The SDK's own Apple Pay sheet is the exception: it makes the app inactive too, and the page then stays visible behind Apple's sheet; the cover appears only if the app goes to the background.
 - **Session replay and screen recording.** Tools that record your app's screen would capture the form and the bank's pages. Exclude or mask them in such tools.
 - **Privacy manifest.** The SDK ships `PrivacyInfo.xcprivacy`: no tracking; Payment Info, Purchase History and Device ID (the App Attest key id, [Device attestation](#device-attestation)) collected for App Functionality, linked to the user. Reflect this in your App Store privacy details.
 - **3-D Secure website data.** The 3-D Secure sheet and the hidden 3-D Secure Method web views of a payment share one non-persistent website data store (`WKWebsiteDataStore.nonPersistent()`), and every payment gets a new one. Their cookies and other website data never reach your app's default website data store or the disk, and they go away with the payment.
