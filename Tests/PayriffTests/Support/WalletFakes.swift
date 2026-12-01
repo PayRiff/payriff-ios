@@ -183,13 +183,16 @@ struct WalletVectors: Decodable, Sendable {
         let cases: [Case]
     }
 
-    /// `viewReveal` (CONTRACT §20.3, revision 11). Times are in ms from the order's arrival.
+    /// `viewReveal` (CONTRACT §20.3, revision 12). Times are in ms from the order's arrival;
+    /// negative is before it, `nil` never.
     struct ViewReveal: Decodable, Sendable {
         struct Case: Decodable, Sendable, CustomStringConvertible {
             struct Expect: Decodable, Sendable {
                 let deviceCheckStarted: Bool
-                let appliedAfterMs: Double
-                let walletShown: Bool
+                let orderAppliedAfterMs: Double
+                let walletShownAtMs: Double?
+                let walletEnabledAtMs: Double?
+                let walletHiddenAtMs: Double?
             }
 
             let name: String
@@ -201,12 +204,13 @@ struct WalletVectors: Decodable, Sendable {
             let expect: Expect
             var description: String { name }
 
-            /// Whether the outcome depends on how long the view waits for the device check: an
-            /// order that is offered while the check answers after `waitMs`, or never.
-            func dependsOnTheWait(_ waitMs: Double) -> Bool {
-                guard walletConfigured, orderOffered, !loadFails else { return false }
-                guard let answer = deviceAnswerMs else { return true }
-                return answer > waitMs
+            /// Whether the case can happen on native iOS: `canMakePayments` answers synchronously
+            /// when the view appears, so a device check always answers before the order. Without a
+            /// configuration there is no check.
+            var canHappenOnIOS: Bool {
+                guard walletConfigured else { return true }
+                guard let answer = deviceAnswerMs else { return false }
+                return answer < 0
             }
         }
 
@@ -245,14 +249,13 @@ struct WalletVectors: Decodable, Sendable {
     static var viewPlacementCases: [ViewPlacement.Case] { file?.viewPlacement.cases ?? [] }
     static var viewWalletHeightCases: [ViewWalletHeight.Case] { file?.viewWalletHeight.cases ?? [] }
 
-    /// The `viewReveal` cases that apply on iOS. CONTRACT §20.3, iOS: "`canMakePayments` answers
-    /// synchronously, so the native iOS view decides when the order arrives and never waits." A
-    /// device check that answers late or never cannot happen there, so the time-based cases, whose
-    /// outcome depends on the 1 s wait (`waitMs`), are skipped; on iOS every other case applies at
-    /// once.
+    /// The `viewReveal` cases that apply on iOS. CONTRACT §20.3, Start: "On native iOS,
+    /// `canMakePayments` answers synchronously at that moment", when the view appears, so its
+    /// answer is always before the order. The cases whose device check answers after the order
+    /// (`deviceAnswerMs` 0 or more), or never, cannot happen on iOS and are skipped; the late-answer
+    /// rule never applies there.
     static var iosViewRevealCases: [ViewReveal.Case] {
-        guard let reveal = file?.viewReveal else { return [] }
-        return reveal.cases.filter { !$0.dependsOnTheWait(reveal.waitMs) }
+        (file?.viewReveal.cases ?? []).filter(\.canHappenOnIOS)
     }
 }
 
@@ -371,25 +374,31 @@ final class FakeApplePaySheet: ApplePaySheet {
 struct FakeApplePayPlatform: ApplePayPlatform {
     let canPay: Bool
     let sheet: FakeApplePaySheet
-    /// Counts the device checks (`canMakePayments`), when set.
+    /// Records the device checks (`canMakePayments`), when set.
     var checks: DeviceCheckCounter?
 
     func canMakePayments() -> Bool {
-        checks?.record()
+        canMakePayments(region: .az)
+    }
+
+    func canMakePayments(region: PayriffRegion) -> Bool {
+        checks?.record(region)
         return canPay
     }
 
     @MainActor func makeSheet() -> any ApplePaySheet { sheet }
 }
 
-/// How often a fake device was asked whether it can pay with Apple Pay (CONTRACT §17.3 point 4).
+/// The device checks a fake device answered (CONTRACT §17.3 point 4), each with the region whose
+/// networks it asked for (§19.4).
 final class DeviceCheckCounter: Sendable {
-    private let state = OSAllocatedUnfairLock(initialState: 0)
+    private let state = OSAllocatedUnfairLock(initialState: [PayriffRegion]())
 
-    var count: Int { state.withLock { $0 } }
+    var count: Int { state.withLock { $0.count } }
+    var regions: [PayriffRegion] { state.withLock { $0 } }
 
-    func record() {
-        state.withLock { $0 += 1 }
+    func record(_ region: PayriffRegion) {
+        state.withLock { $0.append(region) }
     }
 }
 

@@ -45,6 +45,10 @@ struct PaymentViewState: Equatable {
     /// The Apple Pay sheet's request, once Apple Pay is offered for the loaded order (CONTRACT
     /// §17.3); `nil` while it is not, or not decided yet.
     var applePayRequest: ApplePayRequest?
+    /// The device check's answer (CONTRACT §17.3 point 4, §20.3): whether this device can pay with
+    /// Apple Pay, asked when the view appears, before the order is read, with a valid Apple Pay
+    /// configuration; `nil` while it was not asked.
+    var deviceCanPayWithApplePay: Bool?
 
     init(strings: CardStrings) {
         self.strings = strings
@@ -79,15 +83,25 @@ struct PaymentViewState: Equatable {
         return isFormComplete && !isPaying
     }
 
-    /// Whether the Apple Pay button shows: Apple Pay is offered for the order (CONTRACT §17.3) and
-    /// the device was not refused.
+    /// Whether Apple Pay is offered for the loaded order (CONTRACT §17.3) and the device was not
+    /// refused.
     var isApplePayOffered: Bool {
         applePayRequest != nil && deviceRefusal == nil
     }
 
-    /// Whether the Apple Pay button can be tapped: it shows, the order was not paid from this view
-    /// and can still be paid, and no payment runs (CONTRACT §17.9). The card form need not be
-    /// complete, and the order need not accept cards. Otherwise the button is at 50% opacity.
+    /// Whether the Apple Pay button shows (CONTRACT §20.3): from the moment the device can pay,
+    /// before the order arrives; then while Apple Pay is offered for the order. An order Apple Pay
+    /// cannot pay, a failed read or a refused device hides it.
+    var isApplePayShown: Bool {
+        guard deviceRefusal == nil else { return false }
+        if case .loading = order { return deviceCanPayWithApplePay == true }
+        return isApplePayOffered
+    }
+
+    /// Whether the Apple Pay button can be tapped: Apple Pay is offered for the loaded order, the
+    /// order was not paid from this view and can still be paid, and no payment runs (CONTRACT
+    /// §17.9). The card form need not be complete, and the order need not accept cards. Otherwise,
+    /// also while the order loads, the button is at 50% opacity.
     var isApplePayEnabled: Bool {
         isApplePayOffered && !isFinished && paymentError == nil && !isPaying
     }
@@ -125,13 +139,15 @@ struct PaymentViewState: Equatable {
         }
     }
 
-    /// The order is about to be loaded: the button waits for it, the error line goes, and Apple Pay
-    /// waits for the order too.
+    /// The order is about to be loaded: the button waits for it, the error line goes, and the
+    /// Apple Pay decision and the device check's answer are forgotten; the view asks the device
+    /// again before it reads the order.
     mutating func orderWillLoad() {
         order = .loading
         isFinished = false
         paymentError = nil
         applePayRequest = nil
+        deviceCanPayWithApplePay = nil
     }
 
     /// The view now pays another order; a fatal error or a device refusal of the previous one does

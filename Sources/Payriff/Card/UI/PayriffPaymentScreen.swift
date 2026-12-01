@@ -13,8 +13,8 @@ import UIKit
 /// (CONTRACT §16.16) it does not read the order, keeps Pay disabled and passes
 /// `failed(DEVICE_COMPROMISED)` to `onResult` once. With ``PayriffConfig/applePay`` set, the Apple
 /// Pay button shows above the card form, or under Pay (``PayriffPaymentViewStyle/walletPlacement``),
-/// when the order can still be paid and the device can pay with Apple Pay (CONTRACT §17.3, §17.9,
-/// §20); its result goes to `onResult` too.
+/// as soon as the device can pay with Apple Pay, disabled until the order is read; it stays when
+/// the order can still be paid (CONTRACT §17.3, §17.9, §20); its result goes to `onResult` too.
 ///
 /// Show it as a whole screen, for example as a navigation destination or in a sheet. It fills the
 /// screen, pads the safe area itself and scrolls when the keyboard is up:

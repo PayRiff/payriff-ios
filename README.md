@@ -69,7 +69,7 @@ Or add it to `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/PayRiff/payriff-ios", exact: "1.0.0-rc.7"),
+    .package(url: "https://github.com/PayRiff/payriff-ios", exact: "1.0.0-rc.8"),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [
@@ -78,7 +78,7 @@ targets: [
 ]
 ```
 
-`1.0.0-rc.7` is the release candidate of 1.0.0. In Xcode choose the **Exact Version** rule with `1.0.0-rc.7`. After 1.0.0, use `from: "1.0.0"` (the **Up to Next Major Version** rule).
+`1.0.0-rc.8` is the release candidate of 1.0.0. In Xcode choose the **Exact Version** rule with `1.0.0-rc.8`. After 1.0.0, use `from: "1.0.0"` (the **Up to Next Major Version** rule).
 
 ### CocoaPods (coming soon)
 
@@ -490,7 +490,7 @@ Payriff.configure(PayriffConfig(
 
 The merchant name defaults to the order's merchant name, then your app's display name. An invalid merchant identifier (it must start with `merchant.`) does not break the configuration: `configure` logs `Invalid Apple Pay configuration: …`, Apple Pay stays off and cards work as usual.
 
-**In the payment view** the Apple Pay button appears above the card form, with "Or pay by card" under it, together with the order once the view has read it, in its place and without animation, when all of these hold: `applePay` is set and valid, the device is not compromised, the order is `CREATED` or `PENDING` with an amount and a currency (its payment methods are not checked), and the device can pay with Apple Pay (Visa or Mastercard, and mada in region `sa`). Otherwise the view looks exactly as without Apple Pay. The sheet shows the order's amount in its currency (`10.50 AZN`), and the country of your region (`AZ` or `SA`). While a payment runs, by card or with Apple Pay, the form is locked, Pay shows its spinner and the Apple Pay button is dimmed. The result goes to `onResult`. A customer who closes the Apple Pay sheet without paying gets the view back, and nothing is reported. If the order does not accept cards, the line under Pay says so while the Apple Pay button stays usable.
+**In the payment view** the Apple Pay button appears above the card form, with "Or pay by card" under it, as soon as the view appears, when `applePay` is set and valid, the device is not compromised and it can pay with Apple Pay (Visa or Mastercard, and mada in region `sa`). It is in its place at once, without animation, and disabled at 50% opacity until the view has read the order, which it does at the same time. The order then enables it when it is `CREATED` or `PENDING` with an amount and a currency (its payment methods are not checked). Otherwise, or when the order cannot be read, the button and the divider hide, and the view looks exactly as without Apple Pay. The sheet shows the order's amount in its currency (`10.50 AZN`), and the country of your region (`AZ` or `SA`). While a payment runs, by card or with Apple Pay, the form is locked, Pay shows its spinner and the Apple Pay button is dimmed. The result goes to `onResult`. A customer who closes the Apple Pay sheet without paying gets the view back, and nothing is reported. If the order does not accept cards, the line under Pay says so while the Apple Pay button stays usable.
 
 To show the Apple Pay button under Pay instead, set `walletPlacement`: the card form and Pay come first, the Apple Pay button sits 12 pt under Pay, and the error line, the badges and the secure line follow. There is no divider there.
 

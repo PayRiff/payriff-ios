@@ -1,3 +1,11 @@
+## [1.0.0-rc.8] - 2026-12-01
+
+The Apple Pay button no longer waits for the order (CONTRACT revision 12, §20.3). Placement and height stay as in rc.7.
+
+### Changed
+
+- The Apple Pay button shows as soon as the device can pay, disabled until the order arrives, so it no longer appears late. The payment view asks `canMakePayments`, with the region's networks, when it appears: right after the device integrity check, as it starts reading the order. On a yes the button, and with `.top` the divider, are in their place at once, without animation, disabled at 50% opacity and as tall as Pay. The order then enables the button, or hides both when Apple Pay cannot pay it or the order cannot be read. `onOrderLoaded` and `onLoadFailed` fire as before.
+
 ## [1.0.0-rc.7] - 2026-11-05
 
 Wallet placement, height and reveal (CONTRACT revision 11, §20). Without the new option the payment view is laid out as before; the Apple Pay button now keeps Pay's height at large text sizes. As before, it appears together with the loaded order, in its place and without animation.

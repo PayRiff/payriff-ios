@@ -23,10 +23,11 @@ import UIKit
 /// ``PayriffConfig/allowCompromisedDevices`` is on in a debug build.
 ///
 /// With ``PayriffConfig/applePay`` set, the view shows Apple's Apple Pay button above the card
-/// form, and "Or pay by card" under it, once the order is read, when the order can still be paid
-/// and the device can pay with Apple Pay, whatever the order's payment methods (CONTRACT §17.3,
-/// §17.9). The button appears together with the order, in its place and without animation, and is
-/// as tall as the Pay button (CONTRACT §20); ``PayriffPaymentViewStyle/walletPlacement`` can put it
+/// form, and "Or pay by card" under it, as soon as it appears on a device that can pay with Apple
+/// Pay; until the order is read the button is disabled at 50% opacity (CONTRACT §20.3). The order
+/// then enables it when it can still be paid, whatever its payment methods, or hides it with the
+/// divider (CONTRACT §17.3, §17.9). The button is in its place at once, without animation, and as
+/// tall as the Pay button (CONTRACT §20); ``PayriffPaymentViewStyle/walletPlacement`` can put it
 /// under Pay instead. The button opens the Apple Pay
 /// sheet; its result goes to ``onResult`` like a card payment's. Closing the sheet without paying
 /// reports nothing: the customer can try again or pay by card. Without Apple Pay the layout is
@@ -628,12 +629,13 @@ public final class PayriffPaymentView: UIView {
         payButton.isBusy = state.isPaying || form.isProcessing
         payButton.isEnabled = state.isPayEnabled && !form.isProcessing
         // CONTRACT §17.9: disabled at 50% opacity while any payment runs, card or wallet.
+        // CONTRACT §20.3: disabled at 50% too until the order is applied.
         applePayButton.isEnabled = state.isApplePayEnabled && !form.isProcessing
-        let offersApplePay = state.isApplePayOffered
-        if applePayButton.isHidden == offersApplePay || walletDivider.isHidden == showsWalletDivider {
-            // CONTRACT §20.3: decided when the order arrives (canMakePayments answers at once), and
-            // shown with the order in one layout pass, in its place and without animation.
-            applePayButton.isHidden = !offersApplePay
+        let showsApplePay = state.isApplePayShown
+        if applePayButton.isHidden == showsApplePay || walletDivider.isHidden == showsWalletDivider {
+            // CONTRACT §20.3: shown as soon as the device can pay, before the order arrives, in its
+            // place and without animation; the order enables it or hides it.
+            applePayButton.isHidden = !showsApplePay
             walletDivider.isHidden = !showsWalletDivider
             updateSpacing()
             updateWalletHeight()
@@ -654,7 +656,7 @@ public final class PayriffPaymentView: UIView {
         PaymentViewLayout.showsWalletDivider(
             walletPlacement: style.walletPlacement,
             showWalletDivider: style.showWalletDivider,
-            showsWallet: state.isApplePayOffered
+            showsWallet: state.isApplePayShown
         )
     }
 
@@ -681,7 +683,8 @@ public final class PayriffPaymentView: UIView {
     }
 
     /// The view appeared: the device is checked (CONTRACT §16.16), then the order is read unless
-    /// it is loaded, loading, or failed for good.
+    /// it is loaded, loading, or failed for good; with Apple Pay, the device check runs first
+    /// (``loadOrder()``).
     func appear() {
         guard deviceMayPay() else { return }
         loadOrderIfNeeded()
@@ -711,10 +714,13 @@ public final class PayriffPaymentView: UIView {
         loadOrder()
     }
 
+    /// Reads the order. With a valid Apple Pay configuration the device check runs first, at once
+    /// (CONTRACT §20.3): on a yes the Apple Pay button shows now, disabled until the order arrives.
     private func loadOrder() {
         loadGeneration += 1
         let generation = loadGeneration
         state.orderWillLoad()
+        state.deviceCanPayWithApplePay = Payriff.applePayDeviceCheck()
         render()
         let orderId = orderId
         let clientSecret = clientSecret
@@ -743,10 +749,11 @@ public final class PayriffPaymentView: UIView {
         if let fatal { onResult?(fatal) }
     }
 
-    /// Decides whether Apple Pay is offered for the order (CONTRACT §17.3); the device passed its
-    /// check when the view appeared. The decision is logged once per order.
+    /// Decides whether Apple Pay is offered for the order (CONTRACT §17.3), with the device check's
+    /// answer from when the order load started; the device passed its integrity check then too.
+    /// An offer enables the button; otherwise it hides. The decision is logged once per order.
     private func decideApplePay(for order: PayriffClientOrder) {
-        let offer = Payriff.applePayOffer(for: order)
+        let offer = Payriff.applePayOffer(for: order, deviceAnswer: state.deviceCanPayWithApplePay)
         if loggedApplePayOrderId != order.orderId {
             loggedApplePayOrderId = order.orderId
             Log.debug(offer.logLine)

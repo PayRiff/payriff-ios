@@ -493,40 +493,68 @@ struct WalletVectorTests {
         #expect(PaymentViewLayout.walletHeight(styleHeight: styleHeight, payButtonHeight: payButtonHeight) == PayriffApplePayButtonStyle(height: styleHeight).resolvedHeight(default: payButtonHeight))
     }
 
-    @Test("wallet.json viewReveal on iOS: only the cases that depend on the 1 s wait are skipped (CONTRACT §20.3, iOS)")
+    @Test("wallet.json viewReveal on iOS: the cases whose device check answers after the order, or never, are skipped (CONTRACT §20.3, Start); no case holds the order")
     func viewRevealIOSCases() throws {
         let reveal = try #require(WalletVectors.file).viewReveal
-        // CONTRACT §20.3, iOS: "canMakePayments answers synchronously, so the native iOS view
-        // decides when the order arrives and never waits." A check that answers late or never
-        // cannot happen on iOS; those cases are for Android and Flutter.
-        let skipped = reveal.cases.filter { $0.dependsOnTheWait(reveal.waitMs) }
+        // CONTRACT §20.3, Start: "On native iOS, canMakePayments answers synchronously at that
+        // moment", when the view appears, so a check that answers after the order or never cannot
+        // happen on iOS; those cases are for Android and Flutter.
+        let skipped = reveal.cases.filter { !$0.canHappenOnIOS }
         #expect(!skipped.isEmpty && !WalletVectors.iosViewRevealCases.isEmpty)
         #expect(WalletVectors.iosViewRevealCases.count + skipped.count == reveal.cases.count)
         for vector in skipped {
-            #expect(!vector.expect.walletShown && vector.expect.appliedAfterMs == reveal.waitMs, "\(vector.name)")
+            #expect(vector.walletConfigured && (vector.deviceAnswerMs ?? 0) >= 0, "\(vector.name)")
         }
-        #expect(reveal.description.contains("on iOS every offered case applies at 0"))
+        for vector in reveal.cases {
+            #expect(vector.expect.orderAppliedAfterMs == 0, "the order is never held for the device check: \(vector.name)")
+        }
+        #expect(reveal.description.contains("Native iOS answers canMakePayments synchronously when the view appears"))
     }
 
-    @Test("wallet.json viewReveal, iOS cases: the decision is made at once from the order; the device is asked only with an Apple Pay configuration and a payable order", arguments: WalletVectors.iosViewRevealCases)
-    func viewRevealDecision(_ vector: WalletVectors.ViewReveal.Case) {
-        // A failed read gives no order to decide on; the Apple Pay UI suite checks the view.
-        guard !vector.loadFails else { return }
-        let order = PayriffClientOrder(orderId: "o1", amount: 10.5, currency: "AZN", status: vector.orderOffered ? .created : .approved, paymentMethods: ["CARD"])
-        var asked = 0
-        let offer = ApplePayOffer.decide(
-            config: vector.walletConfigured ? WalletFixtures.config : nil,
-            region: .az,
-            isDeviceTrusted: true,
-            order: order,
-            canMakePayments: {
-                asked += 1
-                return vector.deviceAnswer ?? false
-            },
-            appName: { nil }
-        )
-        #expect((offer.request != nil) == vector.expect.walletShown, "\(offer.logLine)")
-        #expect(asked == (vector.walletConfigured && vector.orderOffered ? 1 : 0), "no device check without an Apple Pay configuration or for an order the wallet cannot pay")
+    @Test("wallet.json viewReveal, iOS cases, in the view's state: a yes before the order shows the button disabled, and the order enables or hides it; no device check without a configuration", arguments: WalletVectors.iosViewRevealCases)
+    func viewRevealState(_ vector: WalletVectors.ViewReveal.Case) {
+        var state = PaymentViewState(strings: CardStrings(language: .en))
+        // The view appears: the order load starts, and with a configuration the device is asked.
+        state.orderWillLoad()
+        state.deviceCanPayWithApplePay = vector.walletConfigured ? vector.deviceAnswer : nil
+        #expect((state.deviceCanPayWithApplePay != nil) == vector.expect.deviceCheckStarted)
+        #expect(state.isApplePayShown == (vector.expect.walletShownAtMs.map { $0 < 0 } ?? false), "before the order")
+        #expect(!state.isApplePayEnabled, "disabled until the order is applied")
+
+        // The order arrives and is applied at once.
+        if vector.loadFails {
+            _ = state.orderDidLoad(.failure(PayriffError(code: .networkError, message: "offline", isRetryable: true)))
+        } else {
+            let order = PayriffClientOrder(orderId: "o1", amount: 10.5, currency: "AZN", status: vector.orderOffered ? .created : .approved, paymentMethods: ["CARD"])
+            _ = state.orderDidLoad(.success(order))
+            let answer = state.deviceCanPayWithApplePay
+            let offer = ApplePayOffer.decide(
+                config: vector.walletConfigured ? WalletFixtures.config : nil,
+                region: .az,
+                isDeviceTrusted: true,
+                order: order,
+                canMakePayments: { answer ?? false },
+                appName: { nil }
+            )
+            state.applePayRequest = offer.request
+        }
+        let shown = vector.expect.walletShownAtMs != nil && vector.expect.walletHiddenAtMs == nil
+        #expect(state.isApplePayShown == shown, "after the order")
+        #expect(state.isApplePayEnabled == (vector.expect.walletEnabledAtMs != nil), "after the order")
+    }
+
+    @Test("The payment view's Apple Pay state: a refused device or another order hides the button; the device is asked again for the next order")
+    func applePayStateResets() {
+        var state = PaymentViewState(strings: CardStrings(language: .en))
+        state.orderWillLoad()
+        state.deviceCanPayWithApplePay = true
+        #expect(state.isApplePayShown && !state.isApplePayEnabled)
+        #expect(state.deviceWasRefused(.deviceCompromised) != nil)
+        #expect(!state.isApplePayShown, "a refused device never shows it")
+        state.orderDidChange()
+        #expect(state.deviceCanPayWithApplePay == nil && !state.isApplePayShown, "forgotten with the order")
+        state.deviceCanPayWithApplePay = false
+        #expect(!state.isApplePayShown, "a no never shows it")
     }
 
     // MARK: Google Pay (Android and Flutter)

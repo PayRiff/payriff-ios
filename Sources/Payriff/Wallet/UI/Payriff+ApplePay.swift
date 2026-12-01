@@ -6,7 +6,10 @@ import UIKit
 extension Payriff {
     /// Whether Apple Pay is offered for `order` (CONTRACT §17.3), with the current configuration,
     /// on a device that passed the integrity check.
-    static func applePayOffer(for order: PayriffClientOrder) -> ApplePayOffer {
+    ///
+    /// - Parameter deviceAnswer: The device check's answer when it was asked before, as the
+    ///   payment view does when it appears (``applePayDeviceCheck()``); `nil` asks PassKit now.
+    static func applePayOffer(for order: PayriffClientOrder, deviceAnswer: Bool? = nil) -> ApplePayOffer {
         let config = configuration
         let region = config?.region ?? .az
         return ApplePayOffer.decide(
@@ -14,9 +17,19 @@ extension Payriff {
             region: region,
             isDeviceTrusted: true,
             order: order,
-            canMakePayments: { services.applePay.canMakePayments(region: region) },
+            canMakePayments: { deviceAnswer ?? services.applePay.canMakePayments(region: region) },
             appName: { services.appName() }
         )
+    }
+
+    /// The payment view's device check (CONTRACT §17.3 point 4, §20.3), asked when the view appears,
+    /// right after the device integrity check and before the order is read: whether this device
+    /// can pay with Apple Pay with the region's networks (CONTRACT §19.4). PassKit answers at once.
+    /// `nil` without a valid Apple Pay configuration (point 1): the device is not asked.
+    static func applePayDeviceCheck() -> Bool? {
+        let config = configuration
+        guard ApplePayOffer.unmetPrecondition(config: config?.applePay, isDeviceTrusted: true) == nil else { return nil }
+        return services.applePay.canMakePayments(region: config?.region ?? .az)
     }
 
     /// Starts an Apple Pay payment from a tap (CONTRACT §17.6): one payment at a time, the device

@@ -20,19 +20,22 @@ extension GlobalStateTests {
             applePay: PayriffApplePayConfig? = WalletFixtures.config,
             canPay: Bool = true,
             order: RoutedClientAPI.Reply = Bodies.order(methods: ["CARD", "APPLE_PAY"]),
+            moreOrders: [RoutedClientAPI.Reply] = [],
             pay: RoutedClientAPI.Reply = Bodies.checkStatus,
             status: String = "APPROVED",
+            region: PayriffRegion = .az,
+            enableLogging: Bool = false,
             deviceChecks: DeviceCheckCounter? = nil
         ) -> (api: RoutedClientAPI, sheet: FakeApplePaySheet) {
             Payriff.reset()
-            let api = RoutedClientAPI([.order: [order], .pay: [pay], .status: [Bodies.status(status)]])
+            let api = RoutedClientAPI([.order: [order] + moreOrders, .pay: [pay], .status: [Bodies.status(status)]])
             let sheet = FakeApplePaySheet()
             Payriff.services.transport = api.transport
             Payriff.services.clock = FakeClock(autoAdvance: false)
             Payriff.services.deviceSignals = { [] }
             Payriff.services.applePay = FakeApplePayPlatform(canPay: canPay, sheet: sheet, checks: deviceChecks)
             Payriff.services.appName = { "Example Shop" }
-            Payriff.configure(PayriffConfig(publishableKey: GlobalStateTests.publishableKey, environment: .sandbox, applePay: applePay))
+            Payriff.configure(PayriffConfig(publishableKey: GlobalStateTests.publishableKey, environment: .sandbox, region: region, enableLogging: enableLogging, applePay: applePay))
             return (api, sheet)
         }
 
@@ -443,7 +446,25 @@ extension GlobalStateTests {
             }
         }
 
-        @Test("wallet.json viewReveal, iOS cases (CONTRACT §20.3): the order is applied at once with the decision, and the Apple Pay button shows with it or not at all; no device check without an Apple Pay configuration", arguments: WalletVectors.iosViewRevealCases)
+        /// What the payment view shows of Apple Pay, and Pay's title.
+        private struct ApplePayLook: Equatable {
+            let shown: Bool
+            let dividerShown: Bool
+            let enabled: Bool
+            let alpha: CGFloat
+            let title: String
+
+            @MainActor
+            init(_ view: PayriffPaymentView) {
+                shown = !view.applePayButton.isHidden
+                dividerShown = !view.walletDivider.isHidden
+                enabled = view.applePayButton.isEnabled
+                alpha = view.applePayButton.alpha
+                title = view.payButton.title
+            }
+        }
+
+        @Test("wallet.json viewReveal, iOS cases (CONTRACT §20.3): the device is asked when the view appears; a yes shows the button at once, disabled; the order is applied as soon as it arrives and enables or hides it", arguments: WalletVectors.iosViewRevealCases)
         func paymentViewReveal(_ vector: WalletVectors.ViewReveal.Case) async throws {
             let checks = DeviceCheckCounter()
             // An order the wallet cannot pay is not CREATED or PENDING (CONTRACT §17.3 point 2).
@@ -452,103 +473,153 @@ extension GlobalStateTests {
             defer { Payriff.reset() }
             let clock = try #require(Payriff.services.clock as? FakeClock)
 
-            /// What the view shows when it reports the order (onOrderLoaded or onLoadFailed).
-            struct Applied {
-                let walletShown: Bool
-                let dividerShown: Bool
-                let title: String
-                let checks: Int
-                let sleepers: Int
-            }
-            var applied: [Applied] = []
+            var applied: [(look: ApplePayLook, sleepers: Int)] = []
             let view = PayriffPaymentView(orderId: "o1", clientSecret: GlobalStateTests.clientSecret, language: .en)
             view.frame = CGRect(x: 0, y: 0, width: 390, height: 1000)
-            let record = { [unowned view] in
-                applied.append(Applied(
-                    walletShown: !view.applePayButton.isHidden,
-                    dividerShown: !view.walletDivider.isHidden,
-                    title: view.payButton.title,
-                    checks: checks.count,
-                    sleepers: clock.pendingSleepers
-                ))
-            }
-            view.onOrderLoaded = { _ in record() }
-            view.onLoadFailed = { _ in record() }
+            view.onOrderLoaded = { [unowned view] _ in applied.append((ApplePayLook(view), clock.pendingSleepers)) }
+            view.onLoadFailed = { [unowned view] _ in applied.append((ApplePayLook(view), clock.pendingSleepers)) }
             view.appear()
-            // iOS asks canMakePayments when the order arrives, synchronously (CONTRACT §20.3,
-            // iOS), so nothing is asked and nothing shows before; deviceCheckStarted is for the
-            // platforms that ask while the order loads.
-            #expect(checks.count == 0 && view.applePayButton.isHidden && view.payButton.title == "Pay")
-            try await waitUntil(timeout: 10, "the order") { !applied.isEmpty }
-            let state = try #require(applied.first)
-            // Applied at once (appliedAfterMs is 0 on iOS for every case): the decision is in
-            // place when the order is reported, and nothing waits on the clock.
-            #expect(state.walletShown == vector.expect.walletShown)
-            #expect(state.dividerShown == vector.expect.walletShown, "with top, the divider comes with the button")
-            #expect(state.sleepers == 0, "nothing waits for the device check")
-            #expect(state.title == (vector.loadFails ? "Pay" : "Pay 10.50 AZN"), "the order is applied with it")
-            if vector.walletConfigured {
-                #expect(state.checks == (vector.orderOffered ? 1 : 0), "asked once, only for an order the wallet can pay")
-            } else {
-                #expect(state.checks == 0, "no device check without an Apple Pay configuration")
+
+            // The view appeared and reads the order: the device was asked at once, before the
+            // order answers. On iOS canMakePayments answers then, so walletShownAtMs is negative.
+            #expect(checks.count == (vector.expect.deviceCheckStarted ? 1 : 0))
+            let before = ApplePayLook(view)
+            let shownBefore = vector.expect.walletShownAtMs.map { $0 < 0 } ?? false
+            #expect(before.shown == shownBefore && before.dividerShown == shownBefore, "with top, the divider comes with the button")
+            #expect(!before.enabled && before.title == "Pay", "the order is not applied yet")
+            if shownBefore {
+                #expect(before.alpha == 0.5, "disabled at 50%, like Pay")
+                view.layoutIfNeeded()
+                #expect(frame(view.applePayButton, in: view).minY == 0, "in its place")
+                expectWalletFollowsPay(view, "before the order")
             }
-            // It never appears later for this order.
+
+            try await waitUntil(timeout: 10, "the order") { !applied.isEmpty }
+            let (after, sleepers) = try #require(applied.first)
+            // Applied as soon as it arrives (orderAppliedAfterMs 0): nothing waits for the device.
+            #expect(vector.expect.orderAppliedAfterMs == 0 && sleepers == 0)
+            #expect(after.title == (vector.loadFails ? "Pay" : "Pay 10.50 AZN"))
+            let shownAfter = vector.expect.walletShownAtMs != nil && vector.expect.walletHiddenAtMs == nil
+            let enabledAfter = vector.expect.walletEnabledAtMs != nil
+            #expect(after.shown == shownAfter && after.dividerShown == shownAfter)
+            #expect(after.enabled == enabledAfter)
+            if after.shown {
+                #expect(after.alpha == (after.enabled ? 1 : 0.5))
+            }
+            // Nothing changes later for this order, and the device is not asked again.
             try await Task.sleep(nanoseconds: 50_000_000)
-            view.layoutIfNeeded()
-            #expect(applied.count == 1)
-            #expect(view.applePayButton.isHidden == !vector.expect.walletShown)
-            #expect(checks.count == state.checks)
+            #expect(applied.count == 1 && ApplePayLook(view) == after)
+            #expect(checks.count == (vector.expect.deviceCheckStarted ? 1 : 0))
         }
 
-        @Test("CONTRACT §20.3: the Pay amount, the Apple Pay button and the divider appear in one update when the order arrives, in their place from the first layout and without animation")
-        func paymentViewRevealsWithTheOrder() async throws {
-            configure()
+        @Test("CONTRACT §20.3: the device is asked once, when the view appears, with the region's networks; a no never shows the button; the availability line is logged once, with the order")
+        func paymentViewDeviceCheck() async throws {
+            let recorder = LogRecorder()
+            recorder.install()
+            defer { PayriffLogger.onLog = nil }
+            let checks = DeviceCheckCounter()
+            configure(canPay: false, region: .sa, enableLogging: true, deviceChecks: checks)
+            defer { Payriff.reset() }
+            var loaded = 0
+            let view = PayriffPaymentView(orderId: "o1", clientSecret: GlobalStateTests.clientSecret, language: .en)
+            view.frame = CGRect(x: 0, y: 0, width: 390, height: 1000)
+            view.onOrderLoaded = { _ in loaded += 1 }
+            view.appear()
+            #expect(checks.regions == [.sa], "asked at once, with mada, Visa and Mastercard")
+            #expect(view.applePayButton.isHidden && view.walletDivider.isHidden, "a no never shows the button")
+            try await waitUntil(timeout: 10, "the order") { loaded == 1 }
+            #expect(view.applePayButton.isHidden && view.walletDivider.isHidden)
+            #expect(checks.count == 1, "not asked again when the order arrives")
+            let lines = recorder.all.map(\.message).filter { $0.contains("Apple Pay offered") }
+            #expect(lines.count == 1 && lines.first?.contains("this device cannot pay with Apple Pay (mada, Visa or Mastercard, 3-D Secure)") == true, "\(lines)")
+            view.appear()
+            #expect(checks.count == 1, "a loaded order is not read again, and the device is not asked again")
+        }
+
+        @Test("CONTRACT §20.3: a new read after a failed one, or another order, asks the device again, shows the button disabled again and lets the order decide")
+        func paymentViewRevealResets() async throws {
+            let checks = DeviceCheckCounter()
+            configure(order: .network, moreOrders: [Bodies.order(methods: ["CARD"])], deviceChecks: checks)
+            defer { Payriff.reset() }
+            var events: [String] = []
+            let view = PayriffPaymentView(orderId: "o1", clientSecret: GlobalStateTests.clientSecret, language: .en)
+            view.frame = CGRect(x: 0, y: 0, width: 390, height: 1000)
+            view.onOrderLoaded = { _ in events.append("loaded") }
+            view.onLoadFailed = { error in events.append("failed \(error.code.rawValue)") }
+            view.appear()
+            #expect(checks.count == 1 && !view.applePayButton.isHidden && !view.applePayButton.isEnabled)
+            try await waitUntil(timeout: 10, "the failure") { events == ["failed NETWORK_ERROR"] }
+            #expect(view.applePayButton.isHidden && view.walletDivider.isHidden, "a failed read hides it")
+            #expect(view.walletHeightConstraints.allSatisfy { !$0.isActive })
+
+            // The view appears again and reads the order again.
+            view.appear()
+            #expect(checks.count == 2 && !view.applePayButton.isHidden && !view.walletDivider.isHidden && !view.applePayButton.isEnabled)
+            try await waitUntil(timeout: 10, "the order") { events.count == 2 }
+            #expect(events.last == "loaded" && view.applePayButton.isEnabled && view.applePayButton.alpha == 1)
+
+            // Another order: the previous one's Apple Pay is gone until the view asks again.
+            view.setOrder(orderId: "o2", clientSecret: GlobalStateTests.clientSecret)
+            #expect(view.applePayButton.isHidden && view.walletDivider.isHidden && !view.applePayButton.isEnabled)
+            view.appear()
+            #expect(checks.count == 3 && !view.applePayButton.isHidden && !view.applePayButton.isEnabled, "disabled until the new order arrives")
+            try await waitUntil(timeout: 10, "the new order") { events.count == 3 }
+            #expect(view.applePayButton.isEnabled)
+        }
+
+        @Test("CONTRACT §20.3: the Apple Pay button and the divider show when the view appears, in their place, as tall as Pay and disabled at 50%, without animation; the order only enables the button")
+        func paymentViewShowsBeforeTheOrder() async throws {
+            let (_, sheet) = configure()
             defer { Payriff.reset() }
 
-            /// The view right after it applied the order, laid out once.
-            struct Reveal {
-                let title: String
-                let walletShown: Bool
-                let dividerShown: Bool
+            /// Where the parts are, in the content stack.
+            struct Frames: Equatable {
                 let button: CGRect
                 let divider: CGRect
                 let form: CGRect
                 let payHeight: CGFloat
-                let animations: [String]
             }
-            var reveals: [Reveal] = []
+            func frames(_ view: PayriffPaymentView) -> Frames {
+                Frames(
+                    button: frame(view.applePayButton, in: view),
+                    divider: frame(view.walletDivider, in: view),
+                    form: frame(view.form, in: view),
+                    payHeight: view.payButton.bounds.height
+                )
+            }
+            func animations(_ view: PayriffPaymentView) -> [String] {
+                [view.applePayButton.layer, view.walletDivider.layer, view.form.layer, view.payButton.layer, view.contentStack.layer]
+                    .flatMap { $0.animationKeys() ?? [] }
+            }
+
+            var applied: [(look: ApplePayLook, frames: Frames, animations: [String])] = []
             let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
             let view = PayriffPaymentView(orderId: "o1", clientSecret: GlobalStateTests.clientSecret, language: .en)
             view.frame = window.bounds
             view.onOrderLoaded = { [unowned view] _ in
-                let shown = !view.applePayButton.isHidden
-                let dividerShown = !view.walletDivider.isHidden
                 view.layoutIfNeeded()
-                let layers = [view.applePayButton.layer, view.walletDivider.layer, view.form.layer, view.payButton.layer, view.contentStack.layer]
-                reveals.append(Reveal(
-                    title: view.payButton.title,
-                    walletShown: shown,
-                    dividerShown: dividerShown,
-                    button: view.applePayButton.convert(view.applePayButton.bounds, to: view.contentStack),
-                    divider: view.walletDivider.convert(view.walletDivider.bounds, to: view.contentStack),
-                    form: view.form.convert(view.form.bounds, to: view.contentStack),
-                    payHeight: view.payButton.bounds.height,
-                    animations: layers.flatMap { $0.animationKeys() ?? [] }
-                ))
+                applied.append((ApplePayLook(view), frames(view), animations(view)))
             }
             window.addSubview(view)
             window.isHidden = false
             defer { window.isHidden = true }
+            // The view appeared and reads the order: Apple Pay shows already, disabled.
+            let before = ApplePayLook(view)
+            #expect(before.shown && before.dividerShown && !before.enabled && before.alpha == 0.5 && before.title == "Pay")
             window.layoutIfNeeded()
-            // The view appeared and reads the order: nothing of Apple Pay shows yet.
-            #expect(view.applePayButton.isHidden && view.walletDivider.isHidden && view.payButton.title == "Pay")
-            try await waitUntil(timeout: 10, "the order") { !reveals.isEmpty }
-            let reveal = try #require(reveals.first)
-            #expect(reveals.count == 1)
-            #expect(reveal.title == "Pay 10.50 AZN" && reveal.walletShown && reveal.dividerShown, "the amount and Apple Pay in one update")
-            #expect(reveal.button.minY == 0 && reveal.button.height == reveal.payHeight && reveal.button.height == 44, "in its place")
-            #expect(abs(reveal.divider.minY - reveal.button.maxY - 16) < 0.5 && abs(reveal.form.minY - reveal.divider.maxY - 16) < 0.5)
-            #expect(reveal.animations.isEmpty, "no slide or fade: \(reveal.animations)")
+            let first = frames(view)
+            #expect(first.button.minY == 0 && first.button.height == first.payHeight && first.button.height == 44, "in its place, as tall as Pay")
+            #expect(abs(first.divider.minY - first.button.maxY - 16) < 0.5 && abs(first.form.minY - first.divider.maxY - 16) < 0.5)
+            #expect(animations(view).isEmpty, "no slide or fade")
+            view.applePayButton.tapped()
+            #expect(sheet.events.isEmpty && !Payriff.isPaymentInProgress, "a tap does nothing before the order")
+
+            try await waitUntil(timeout: 10, "the order") { !applied.isEmpty }
+            let (after, moved, animated) = try #require(applied.first)
+            #expect(after.title == "Pay 10.50 AZN" && after.shown && after.dividerShown, "the order is applied")
+            #expect(after.enabled && after.alpha == 1, "the order enables the button")
+            #expect(moved == first, "nothing moves: only the opacity marks the order")
+            #expect(animated.isEmpty, "no slide or fade: \(animated)")
         }
 
         // MARK: - Standalone button
