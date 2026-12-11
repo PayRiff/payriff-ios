@@ -15,7 +15,7 @@ enum ClientAPIHost {
         switch (region, environment) {
         case (.az, .production): return production
         case (.az, .sandbox): return sandbox
-        case (.sa, _): return gccPay
+        case (.ksa, _): return gccPay
         }
     }
 
@@ -30,7 +30,7 @@ enum ClientAPIHost {
     })
 
     /// The warning `configure` logs for a sandbox that is the region's production host, or `nil`
-    /// (CONTRACT §16.2: region `sa` has no sandbox).
+    /// (CONTRACT §16.2: region `ksa` has no sandbox).
     static func sandboxWarning(region: PayriffRegion, environment: PayriffEnvironment) -> String? {
         let url = baseURL(region: region, environment: environment)
         guard environment == .sandbox, url == baseURL(region: region, environment: .production) else { return nil }
@@ -108,8 +108,10 @@ enum ClientAppID {
 /// Calls Payriff's Client API with the publishable key and the order's client secret
 /// (CONTRACT §16.3). The merchant secret key is never used here.
 ///
-/// - Every request sends `X-Public-Key`, `X-Client-Secret`, `X-Client-App-Id` (when known) and
-///   `Accept: application/json`; never `Origin`, `X-Parent-Origin` or `Authorization`.
+/// - Every request sends `X-Public-Key`, `X-Client-Secret`, `X-Client-App-Id` (when known),
+///   `X-Payriff-Sdk` and `Accept: application/json`; never `Origin`, `X-Parent-Origin` or
+///   `Authorization`. Every request is made by ``makeRequest(path:method:timeout:)``: the order,
+///   `/pay` by card and by wallet, `/three-ds`, the status and the App Attest key registration.
 /// - HTTP 429 is retried 3 times after 1, 2 and 4 s; a network error on `/pay` once after 1 s.
 ///   A retried `/pay` resends the identical bytes with the same idempotency key.
 /// - Redirects are never followed: they would carry the keys, `x-secret-key` and the encrypted
@@ -139,6 +141,12 @@ struct ClientAPIClient: Sendable {
     static let deviceRejectedCode = "14030"
     static let attestKeyUnknownCode = "14031"
     static let attestationRequiredCode = "14032"
+    /// `X-Payriff-Sdk` (CONTRACT §16.3, revision 17, `card_api.json` → `sdkHeader`): `s`, the iOS
+    /// SDK's platform letter, a dot and ``Payriff/version``, such as `s.1.2.0`. Every Client API
+    /// request sends it, and nothing else: not the 3-D Secure pages, not Apple. It carries nothing
+    /// secret, so the debug HTTP lines show it as is.
+    static let sdkHeaderName = "X-Payriff-Sdk"
+    static let sdkHeaderValue = "s." + Payriff.version
 
     /// The API base URL without a trailing slash.
     let baseURL: String
@@ -151,10 +159,16 @@ struct ClientAPIClient: Sendable {
     /// every secret redacted (CONTRACT §11, ``HTTPLog``). The SDK sets it in debug builds only.
     var logsHTTPDetails = false
 
-    /// The lower-cased host of ``baseURL``, such as `api.payriff.com`: the Keychain account of the
-    /// App Attest key (CONTRACT §21.5).
+    /// The lower-cased host of ``baseURL``, such as `api.payriff.com`.
     var apiHost: String {
         URLComponents(string: baseURL)?.host?.lowercased() ?? baseURL
+    }
+
+    /// The Keychain account of this client's App Attest key (CONTRACT §21.5): ``apiHost``, `/` and
+    /// the SHA-256 of the publishable key as `X-Public-Key` sends it, because Payriff binds a key
+    /// to the application of the publishable key that registered it.
+    var appAttestKeyAccount: String {
+        AppAttestKeyAccount.account(host: apiHost, publishableKey: credentials.publishableKey)
     }
 
     /// An order, with what its `mobileAttestation` asks for (CONTRACT §21.2), which
@@ -228,7 +242,7 @@ struct ClientAPIClient: Sendable {
         var answer = await execute(request, retryNetworkOnce: true, attemptHeaders: attemptHeaders, mapFailure: Self.mapPayError(httpStatus:body:))
         if let attestation, case .failure(let error) = answer, Self.isAttestationAnswer(error, code: Self.attestKeyUnknownCode) {
             Log.warning("POST /pay: Payriff does not know this device's App Attest key (\(Self.attestKeyUnknownCode)); registering a new key and sending once more.")
-            attestation.keyWasUnknown(host: apiHost)
+            attestation.keyWasUnknown(client: self)
             answer = await execute(request, retryNetworkOnce: true, attemptHeaders: attemptHeaders, mapFailure: Self.mapPayError(httpStatus:body:))
             if case .failure(let again) = answer, Self.isAttestationAnswer(again, code: Self.attestKeyUnknownCode) {
                 Log.warning("POST /pay: Payriff does not know this device's new App Attest key either (\(Self.attestKeyUnknownCode)).")
@@ -339,6 +353,8 @@ struct ClientAPIClient: Sendable {
         return await execute(request, retryNetworkOnce: false)
     }
 
+    /// A Client API request with the headers of every request (CONTRACT §16.3). Every Client API
+    /// call starts here, so none can miss a header.
     func makeRequest(path: String, method: String, timeout: TimeInterval) -> URLRequest? {
         guard let url = URL(string: baseURL + path) else { return nil }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: timeout)
@@ -347,6 +363,7 @@ struct ClientAPIClient: Sendable {
         request.setValue(credentials.publishableKey, forHTTPHeaderField: "X-Public-Key")
         request.setValue(credentials.clientSecret, forHTTPHeaderField: "X-Client-Secret")
         if let appId { request.setValue(appId, forHTTPHeaderField: "X-Client-App-Id") }
+        request.setValue(Self.sdkHeaderValue, forHTTPHeaderField: Self.sdkHeaderName)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         return request
     }

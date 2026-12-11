@@ -72,13 +72,34 @@ struct ModelTests {
     @Test("Helpers: version, API base URL, status parsing and result accessors")
     @MainActor
     func helperNames() {
-        #expect(Payriff.version == "1.1.1")
+        #expect(Payriff.version == "1.2.0")
+        // CONTRACT §16.3 (revision 17): the iOS SDK's platform letter, a dot and the version.
+        #expect(ClientAPIClient.sdkHeaderName == "X-Payriff-Sdk")
+        #expect(ClientAPIClient.sdkHeaderValue == "s." + Payriff.version)
+        #expect(ClientAPIClient.sdkHeaderValue == "s.1.2.0")
         #expect(PayriffConfig(environment: .sandbox).apiBaseURL == URL(string: "https://sb-api.payriff.com"))
-        #expect(PayriffConfig(region: .sa).apiBaseURL == URL(string: "https://api.gccpay.sa"))
+        #expect(PayriffConfig(region: .ksa).apiBaseURL == URL(string: "https://api.gccpay.sa"))
         #expect(PayriffPaymentStatus(rawStatus: "settled") == .approved)
         let result = PayriffResult.pending(PayriffPayment(orderId: "o1", status: .created), reason: .notFinal)
         #expect(!result.isSuccess && result.payment?.orderId == "o1" && result.error == nil)
         #expect(result.jsonObject["type"] as? String == "pending")
+    }
+
+    @Test("Region ksa (CONTRACT revision 16): the old name sa is the same value, reads from 1.1 data and is never written")
+    func regionKsa() throws {
+        #expect(LegacyRegionNames.sa == .ksa, "the deprecated alias PayriffRegion.sa")
+        #expect(PayriffRegion(rawValue: "sa") == .ksa)
+        #expect(PayriffRegion(rawValue: "ksa") == .ksa)
+        #expect(PayriffRegion(rawValue: "az") == .az)
+        for other in ["", "SA", "KSA", "AZ", "gcc", "sa "] {
+            #expect(PayriffRegion(rawValue: other) == nil, "\(other)")
+        }
+        #expect(PayriffRegion.ksa.rawValue == "ksa")
+        #expect(PayriffRegion.allCases == [.az, .ksa])
+        #expect(try JSONDecoder().decode([PayriffRegion].self, from: Data(#"["sa","ksa","az"]"#.utf8)) == [.ksa, .ksa, .az])
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(PayriffRegion.self, from: Data(#""gcc""#.utf8)) }
+        #expect(try Self.json([PayriffRegion.ksa, .az]) == #"["ksa","az"]"#)
+        #expect(PayriffConfig(region: PayriffRegion(rawValue: "sa")!).apiBaseURL == URL(string: "https://api.gccpay.sa"))
     }
 
     @Test("Result helpers")
@@ -195,4 +216,19 @@ struct ModelTests {
         #expect(PayriffStrings(language: .ru)[.close] == "Закрыть")
         #expect(PayriffStrings(language: .en)[.pageLoadError] == "The page couldn't be loaded. Check your internet connection.")
     }
+}
+
+/// Reads the deprecated `PayriffRegion.sa` without a deprecation warning: the witness is
+/// deprecated, the protocol requirement it is read through is not.
+private protocol LegacyRegionNamesProtocol {
+    static var sa: PayriffRegion { get }
+}
+
+private enum LegacyRegionNamesWitness: LegacyRegionNamesProtocol {
+    @available(*, deprecated, message: "reads the deprecated alias on purpose")
+    static var sa: PayriffRegion { PayriffRegion.sa }
+}
+
+private enum LegacyRegionNames {
+    static var sa: PayriffRegion { (LegacyRegionNamesWitness.self as LegacyRegionNamesProtocol.Type).sa }
 }

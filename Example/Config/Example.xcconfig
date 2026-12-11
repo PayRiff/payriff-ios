@@ -8,7 +8,8 @@
 
 PAYRIFF_PUBLISHABLE_KEY =
 PAYRIFF_ENVIRONMENT = sandbox
-// az (api.payriff.com) or sa (api.gccpay.sa, no sandbox: payments go to production)
+// az (api.payriff.com) or ksa (api.gccpay.sa, no sandbox: payments go to production). The old
+// name sa still reads as ksa.
 PAYRIFF_REGION = az
 // Your Apple Pay merchant ID (merchant.…); empty: no Apple Pay. See Secrets.example.xcconfig.
 PAYRIFF_APPLE_PAY_MERCHANT_ID =

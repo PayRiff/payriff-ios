@@ -134,10 +134,16 @@ final class FakeAppAttestService: AppAttestService {
     }
 }
 
-/// Key ids in memory, per API host, like the Keychain.
+/// Key ids in memory, per Keychain account, like the Keychain; every operation is recorded in
+/// order.
 final class MemoryAppAttestKeyStore: AppAttestKeyStore {
+    enum Operation: Equatable, Sendable {
+        case read(String), write(String), delete(String)
+    }
+
     private let keys: OSAllocatedUnfairLock<[String: String]>
     private let writes = OSAllocatedUnfairLock(initialState: 0)
+    private let log = OSAllocatedUnfairLock(initialState: [Operation]())
 
     init(_ keys: [String: String] = [:]) {
         self.keys = OSAllocatedUnfairLock(initialState: keys)
@@ -145,18 +151,25 @@ final class MemoryAppAttestKeyStore: AppAttestKeyStore {
 
     var all: [String: String] { keys.withLock { $0 } }
     var writeCount: Int { writes.withLock { $0 } }
+    /// Every read, write and delete so far, by account, in order.
+    var operations: [Operation] { log.withLock { $0 } }
 
-    func keyId(forHost host: String) -> String? { keys.withLock { $0[host] } }
+    func keyId(forAccount account: String) -> String? {
+        log.withLock { $0.append(.read(account)) }
+        return keys.withLock { $0[account] }
+    }
 
     @discardableResult
-    func setKeyId(_ keyId: String, forHost host: String) -> Bool {
+    func setKeyId(_ keyId: String, forAccount account: String) -> Bool {
+        log.withLock { $0.append(.write(account)) }
         writes.withLock { $0 += 1 }
-        keys.withLock { $0[host] = keyId }
+        keys.withLock { $0[account] = keyId }
         return true
     }
 
-    func deleteKeyId(forHost host: String) {
-        keys.withLock { $0[host] = nil }
+    func deleteKeyId(forAccount account: String) {
+        log.withLock { $0.append(.delete(account)) }
+        keys.withLock { $0[account] = nil }
     }
 }
 
@@ -179,6 +192,11 @@ struct AttestationFixture {
 enum AttestationFixtures {
     static let challenge = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
     static let host = "api.payriff.com"
+    /// The publishable key of the harnesses' clients.
+    static let publishableKey = "pr_pk_live_TEST"
+    /// The Keychain account of `publishableKey` on `host`, as `attestation.json` →
+    /// `registration.keychain.accountExamples` gives it (CONTRACT §21.5).
+    static let account = "api.payriff.com/5983ada8884f36888a27970103c33c25cc38335fab2ee71cec27ce35d49c6826"
 
     /// The `mobileAttestation` of an order that asks for it.
     static let field = #"{"mode":"enforce","challenge":"\#(challenge)","androidCloudProjectNumber":"123456789012"}"#
@@ -190,16 +208,17 @@ enum AttestationFixtures {
     static let registered = CardBodies.envelope("{}")
 
     /// A Client API client whose key registration answers `registration` (the last answer
-    /// repeats), with the API on `baseURL`.
+    /// repeats), with the API on `baseURL` and `publishableKey`.
     static func client(
         registration: [RoutedClientAPI.Reply] = [registered],
         baseURL: String = "https://api.payriff.com",
+        publishableKey: String = publishableKey,
         logsHTTPDetails: Bool = false
     ) -> (client: ClientAPIClient, api: RoutedClientAPI) {
         let api = RoutedClientAPI([.appAttestKey: registration])
         let client = ClientAPIClient(
             baseURL: baseURL,
-            credentials: ClientCredentials(publishableKey: "pr_pk_live_TEST", clientSecret: "pr_cs_TEST"),
+            credentials: ClientCredentials(publishableKey: publishableKey, clientSecret: "pr_cs_TEST"),
             appId: "com.payriff.example.ios",
             transport: api.transport,
             clock: FakeClock(),

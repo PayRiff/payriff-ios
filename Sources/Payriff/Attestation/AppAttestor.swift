@@ -99,16 +99,22 @@ enum AttestationOutcome: Equatable, Sendable, CustomStringConvertible, CustomDeb
     var customMirror: Mirror { Mirror(self, children: [], displayStyle: .enum) }
 }
 
-/// App Attest for the SDK's `/pay` requests (CONTRACT §21.5): the key of each API host, its
-/// registration, and an assertion for every HTTP attempt. One per process (``live``), so that a
-/// host never registers two keys at once.
+/// App Attest for the SDK's `/pay` requests (CONTRACT §21.5): the key of each API host and
+/// publishable key, its registration, and an assertion for every HTTP attempt. One per process
+/// (``live``), so that an account never registers two keys at once.
 ///
-/// - The key id is kept per API host (``AppAttestKeyStore``). Without one, a key is generated,
-///   attested over SHA-256 of the challenge and registered with Payriff
+/// - The key id is kept per API host and publishable key, under the account
+///   ``ClientAPIClient/appAttestKeyAccount`` (``AppAttestKeyStore``). Without one, a key is
+///   generated, attested over SHA-256 of the challenge and registered with Payriff
 ///   (`POST …/app-attest-key`); only a registration Payriff accepted (2xx, `00000`) is stored.
-/// - One registration runs per host at a time: an attempt or a warm-up that finds one running
-///   joins it. An attempt that stops waiting at its deadline does not stop the registration, and
-///   a late success is still stored for the next attempt.
+/// - SDK 1.1 kept the key id per API host alone. Before the first look-up of a key for a host,
+///   that item is deleted, once per attestor and host (``live`` is one per process); it is never
+///   read or reused, because its key may belong to another publishable key. So every install
+///   registers one new key after the update.
+/// - One registration runs per account at a time: an attempt or a warm-up that finds one running
+///   joins it. Two publishable keys on one host register their keys independently. An attempt
+///   that stops waiting at its deadline does not stop the registration, and a late success is
+///   still stored for the next attempt.
 /// - Each attempt gets 10 s from the start of its step (``timeLimit``): registration if needed,
 ///   plus the assertion. After that it sends `APP_ATTEST_ERROR:TIMEOUT`; the payment goes on.
 /// - An assertion that fails with `DCError.invalidKey` deletes the key id, registers a new key
@@ -137,6 +143,8 @@ final class AppAttestor: Sendable {
     /// The clock of the time limit.
     let clock: any PaymentClock
     private let registrations = AppAttestRegistrations()
+    /// The API hosts whose SDK 1.1 item is deleted already.
+    private let retiredLegacyHosts = OSAllocatedUnfairLock<Set<String>>(initialState: [])
 
     init(service: any AppAttestService, keyStore: any AppAttestKeyStore, clock: any PaymentClock) {
         self.service = service
@@ -146,9 +154,10 @@ final class AppAttestor: Sendable {
 
     // MARK: - One attempt
 
-    /// The attestation of one `/pay` attempt to `client`'s host, within 10 s from now: an
-    /// assertion over the `clientData` of `challenge` and `orderId` (the trimmed id of the path),
-    /// after registering a key when the host has none; otherwise why not. The outcome is logged.
+    /// The attestation of one `/pay` attempt of `client`, within 10 s from now: an assertion over
+    /// the `clientData` of `challenge` and `orderId` (the trimmed id of the path), after
+    /// registering a key when `client`'s account has none; otherwise why not. The outcome is
+    /// logged.
     func attest(challenge: String, orderId: String, client: ClientAPIClient) async -> AttestationOutcome {
         let outcome = await attestWithinLimit(challenge: challenge, orderId: orderId, client: client)
         switch outcome {
@@ -166,12 +175,11 @@ final class AppAttestor: Sendable {
         return outcome ?? .failed(.timeout)
     }
 
-    /// The assertion, with a key registered first when the host has none, and one new key after
-    /// `DCError.invalidKey`.
+    /// The assertion, with a key registered first when `client`'s account has none, and one new
+    /// key after `DCError.invalidKey`.
     private func assertion(challenge: String, orderId: String, client: ClientAPIClient) async -> AttestationOutcome {
-        let host = client.apiHost
         var keyId: String
-        if let stored = storedKeyId(host: host) {
+        if let stored = storedKeyId(client: client) {
             keyId = stored
         } else {
             switch await registeredKey(challenge: challenge, orderId: orderId, client: client) {
@@ -192,7 +200,7 @@ final class AppAttestor: Sendable {
             } catch let error as AppAttestServiceError where error.isInvalidKey && !registeredAgain {
                 // The key is gone, for example after a restore: a new one, once (CONTRACT §21.5).
                 registeredAgain = true
-                discardKey(keyId, host: host)
+                discardKey(keyId, client: client)
                 switch await registeredKey(challenge: challenge, orderId: orderId, client: client) {
                 case .success(let registered): keyId = registered
                 case .failure(let failure): return .failed(failure)
@@ -205,36 +213,60 @@ final class AppAttestor: Sendable {
 
     // MARK: - The key
 
-    /// The key id stored for `host`, if it can be sent as a header; one that cannot is deleted.
-    private func storedKeyId(host: String) -> String? {
-        guard let keyId = keyStore.keyId(forHost: host) else { return nil }
+    /// The Keychain account of `client`'s key (``ClientAPIClient/appAttestKeyAccount``). Every
+    /// use of the key store goes through here, so SDK 1.1's item of the host is gone before the
+    /// first look-up (``retireLegacyKey(host:)``).
+    private func account(of client: ClientAPIClient) -> String {
+        retireLegacyKey(host: client.apiHost)
+        return client.appAttestKeyAccount
+    }
+
+    /// Deletes SDK 1.1's item of `host`, whose account is the bare host (CONTRACT §21.5,
+    /// `attestation.json` → `registration.keychain.legacyAccount`), the first time this attestor
+    /// meets `host`. It is never read: its key may belong to another publishable key, and nothing
+    /// would tell the SDK. The deletion runs under the lock, so a look-up of another thread for
+    /// the same host waits until the item is gone.
+    private func retireLegacyKey(host: String) {
+        let keyStore = keyStore
+        retiredLegacyHosts.withLock { retired in
+            guard retired.insert(host).inserted else { return }
+            keyStore.deleteKeyId(forAccount: AppAttestKeyAccount.legacyAccount(host: host))
+        }
+    }
+
+    /// The key id stored for `client`'s account, if it can be sent as a header; one that cannot is
+    /// deleted.
+    private func storedKeyId(client: ClientAPIClient) -> String? {
+        let account = account(of: client)
+        guard let keyId = keyStore.keyId(forAccount: account) else { return nil }
         guard Self.isHeaderSafe(keyId) else {
-            keyStore.deleteKeyId(forHost: host)
+            keyStore.deleteKeyId(forAccount: account)
             return nil
         }
         return keyId
     }
 
-    /// Deletes the key id stored for `host` when it is still `keyId`, so that a key registered
-    /// meanwhile stays; any stored key id when `keyId` is `nil`.
-    func discardKey(_ keyId: String?, host: String) {
-        if let keyId, keyStore.keyId(forHost: host) != keyId { return }
-        keyStore.deleteKeyId(forHost: host)
+    /// Deletes the key id stored for `client`'s account when it is still `keyId`, so that a key
+    /// registered meanwhile stays; any stored key id when `keyId` is `nil`.
+    func discardKey(_ keyId: String?, client: ClientAPIClient) {
+        let account = account(of: client)
+        if let keyId, keyStore.keyId(forAccount: account) != keyId { return }
+        keyStore.deleteKeyId(forAccount: account)
     }
 
-    /// The key of a registration for `client`'s host: the one that runs, or a new one.
+    /// The key of a registration for `client`'s account: the one that runs, or a new one.
     private func registeredKey(challenge: String, orderId: String, client: ClientAPIClient) async -> Result<String, AttestationFailure> {
-        let host = client.apiHost
-        let registration = await registrations.registration(host: host) { [self] in
-            await self.registerKey(challenge: challenge, orderId: orderId, client: client, host: host)
+        let account = account(of: client)
+        let registration = await registrations.registration(account: account) { [self] in
+            await self.registerKey(challenge: challenge, orderId: orderId, client: client, account: account)
         }
         return await registration.value
     }
 
     /// Generates a key, attests it over SHA-256 of `challenge` and registers it with Payriff; the
-    /// key id is stored once Payriff accepted it (CONTRACT §21.5). A failed registration stores
-    /// nothing.
-    private func registerKey(challenge: String, orderId: String, client: ClientAPIClient, host: String) async -> Result<String, AttestationFailure> {
+    /// key id is stored for `account` once Payriff accepted it (CONTRACT §21.5). A failed
+    /// registration stores nothing.
+    private func registerKey(challenge: String, orderId: String, client: ClientAPIClient, account: String) async -> Result<String, AttestationFailure> {
         do {
             let keyId = try await service.generateKey()
             guard Self.isHeaderSafe(keyId) else { return .failure(.unknown) }
@@ -243,7 +275,7 @@ final class AppAttestor: Sendable {
             guard !attestation.isEmpty else { return .failure(.unknown) }
             switch await client.registerAppAttestKey(orderId, keyId: keyId, attestation: attestation) {
             case .success:
-                keyStore.setKeyId(keyId, forHost: host)
+                keyStore.setKeyId(keyId, forAccount: account)
                 Log.info("Device attestation: App Attest key registered")
                 return .success(keyId)
             case .failure(let error):
@@ -257,13 +289,13 @@ final class AppAttestor: Sendable {
     // MARK: - Warm-up (CONTRACT §21.2)
 
     /// Prepares App Attest in the background for an order that asks for it, so that the tap on
-    /// Pay waits less: a key is registered when `client`'s host has none and none is being
+    /// Pay waits less: a key is registered when `client`'s account has none and none is being
     /// registered. It never blocks and never reports an error; the attempt on the tap retries a
     /// failed registration.
     @discardableResult
     func prepare(challenge: String, orderId: String, client: ClientAPIClient) -> Task<Void, Never> {
         Task.detached { [self] in
-            guard self.service.isSupported, self.storedKeyId(host: client.apiHost) == nil else { return }
+            guard self.service.isSupported, self.storedKeyId(client: client) == nil else { return }
             _ = await self.registeredKey(challenge: challenge, orderId: orderId, client: client)
         }
     }
@@ -289,28 +321,29 @@ final class AppAttestor: Sendable {
     }
 }
 
-/// The key registrations in flight, one per API host (CONTRACT §21.5): whoever finds one running
-/// joins it, so that a host never registers two keys at once.
+/// The key registrations in flight, one per account, that is per API host and publishable key
+/// (CONTRACT §21.5): whoever finds one running joins it, so that an account never registers two
+/// keys at once. Another publishable key on the same host gets a registration of its own.
 actor AppAttestRegistrations {
     typealias Outcome = Result<String, AttestationFailure>
 
     private var running: [String: (id: UUID, task: Task<Outcome, Never>)] = [:]
 
-    /// The registration of `host` that runs, or a new one made by `register`.
-    func registration(host: String, _ register: @escaping @Sendable () async -> Outcome) -> Task<Outcome, Never> {
-        if let entry = running[host] { return entry.task }
+    /// The registration of `account` that runs, or a new one made by `register`.
+    func registration(account: String, _ register: @escaping @Sendable () async -> Outcome) -> Task<Outcome, Never> {
+        if let entry = running[account] { return entry.task }
         let id = UUID()
         let task = Task {
             let outcome = await register()
-            self.finished(host: host, id: id)
+            self.finished(account: account, id: id)
             return outcome
         }
-        running[host] = (id, task)
+        running[account] = (id, task)
         return task
     }
 
-    private func finished(host: String, id: UUID) {
-        if running[host]?.id == id { running[host] = nil }
+    private func finished(account: String, id: UUID) {
+        if running[account]?.id == id { running[account] = nil }
     }
 }
 
@@ -388,10 +421,11 @@ final class PayAttestation: Sendable, CustomStringConvertible, CustomDebugString
         return outcome.headers
     }
 
-    /// Payriff did not know the key the last attempt sent (`14031`): its key id is deleted when it
-    /// is still the stored one, so that the next attempt registers a new key.
-    func keyWasUnknown(host: String) {
-        attestor.discardKey(sentKeyId.withLock { $0 }, host: host)
+    /// Payriff did not know the key the last attempt of `client` sent (`14031`): its key id is
+    /// deleted when it is still the one stored for `client`'s account, so that the next attempt
+    /// registers a new key.
+    func keyWasUnknown(client: ClientAPIClient) {
+        attestor.discardKey(sentKeyId.withLock { $0 }, client: client)
     }
 
     var description: String { "PayAttestation(<redacted>)" }

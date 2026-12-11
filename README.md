@@ -90,7 +90,7 @@ platform :ios, '16.0'
 
 target 'MyApp' do
   use_frameworks!
-  pod 'Payriff', :git => 'https://github.com/PayRiff/payriff-ios.git', :tag => '1.1.1'
+  pod 'Payriff', :git => 'https://github.com/PayRiff/payriff-ios.git', :tag => '1.2.0'
 end
 ```
 
@@ -100,7 +100,7 @@ Then `import Payriff` wherever you use the SDK.
 
 ## Quick start
 
-**On your server**, create the order with your secret key and return `orderId` and `clientSecret` to the app (never the secret key). In region `sa` the host is `api.gccpay.sa` ([Regions](#regions)):
+**On your server**, create the order with your secret key and return `orderId` and `clientSecret` to the app (never the secret key). In region `ksa` the host is `api.gccpay.sa` ([Regions](#regions)):
 
 ```http
 POST https://api.payriff.com/api/v3/orders
@@ -493,7 +493,7 @@ Payriff.configure(PayriffConfig(
 
 The merchant name defaults to the order's merchant name, then your app's display name. An invalid merchant identifier (it must start with `merchant.`) does not break the configuration: `configure` logs `Invalid Apple Pay configuration: …`, Apple Pay stays off and cards work as usual.
 
-**In the payment view** the Apple Pay button appears above the card form, with "Or pay by card" under it, as soon as the view appears, when `applePay` is set and valid, the device is not compromised and it can pay with Apple Pay (Visa or Mastercard, and mada in region `sa`). It is in its place at once, without animation, and disabled at 50% opacity until the view has read the order, which it does at the same time. The order then enables it when it is `CREATED` or `PENDING` with an amount and a currency (its payment methods are not checked). Otherwise, or when the order cannot be read, the button and the divider hide, and the view looks exactly as without Apple Pay. The sheet shows the order's amount in its currency (`10.50 AZN`), and the country of your region (`AZ` or `SA`). While a payment runs, by card or with Apple Pay, the form is locked, Pay shows its spinner and the Apple Pay button is dimmed. The result goes to `onResult`. A customer who closes the Apple Pay sheet without paying gets the view back, and nothing is reported. If the order does not accept cards, the line under Pay says so while the Apple Pay button stays usable.
+**In the payment view** the Apple Pay button appears above the card form, with "Or pay by card" under it, as soon as the view appears, when `applePay` is set and valid, the device is not compromised and it can pay with Apple Pay (Visa or Mastercard, and mada in region `ksa`). It is in its place at once, without animation, and disabled at 50% opacity until the view has read the order, which it does at the same time. The order then enables it when it is `CREATED` or `PENDING` with an amount and a currency (its payment methods are not checked). Otherwise, or when the order cannot be read, the button and the divider hide, and the view looks exactly as without Apple Pay. The sheet shows the order's amount in its currency (`10.50 AZN`), and the country of your region (`AZ` or `SA`). While a payment runs, by card or with Apple Pay, the form is locked, Pay shows its spinner and the Apple Pay button is dimmed. The result goes to `onResult`. A customer who closes the Apple Pay sheet without paying gets the view back, and nothing is reported. If the order does not accept cards, the line under Pay says so while the Apple Pay button stays usable.
 
 To show the Apple Pay button under Pay instead, set `walletPlacement`: the card form and Pay come first, the Apple Pay button sits 12 pt under Pay, and the error line, the badges and the secure line follow. There is no divider there.
 
@@ -550,9 +550,9 @@ The standalone button reports a closed sheet as `.cancelled(payment, reason: .us
 | `PayriffConfig` property | Type | Default | Description |
 |---|---|---|---|
 | `publishableKey` | `String?` | `nil` | Your publishable key, `pr_pk_live_…`. Trimmed. A key with another prefix (a secret key is always refused) is `INVALID_CONFIG`. |
-| `environment` | `PayriffEnvironment` | `.production` | `.production` or `.sandbox`. In region `az`: `https://api.payriff.com` or `https://sb-api.payriff.com` (provisional until Payriff confirms the sandbox host). Region `sa` has no sandbox ([Regions](#regions)). |
-| `region` | `PayriffRegion` | `.az` | `.az` (Azerbaijan, `api.payriff.com`) or `.sa` (Saudi Arabia, GCC Pay, `api.gccpay.sa`). See [Regions](#regions). |
-| `language` | `PayriffLanguage?` | `nil` | `.az`, `.en`, `.ru` or `.ar` for the payment view, the card form and the 3-D Secure sheet; Arabic is right to left. `nil` uses the device language (`az*` → AZ, `ru*` → RU, `ar*` → AR, `en*` → EN; any other language EN in region `az`, AR in region `sa`). |
+| `environment` | `PayriffEnvironment` | `.production` | `.production` or `.sandbox`. In region `az`: `https://api.payriff.com` or `https://sb-api.payriff.com` (provisional until Payriff confirms the sandbox host). Region `ksa` has no sandbox ([Regions](#regions)). |
+| `region` | `PayriffRegion` | `.az` | `.az` (Azerbaijan, `api.payriff.com`) or `.ksa` (Saudi Arabia, GCC Pay, `api.gccpay.sa`). See [Regions](#regions). |
+| `language` | `PayriffLanguage?` | `nil` | `.az`, `.en`, `.ru` or `.ar` for the payment view, the card form and the 3-D Secure sheet; Arabic is right to left. `nil` uses the device language (`az*` → AZ, `ru*` → RU, `ar*` → AR, `en*` → EN; any other language EN in region `az`, AR in region `ksa`). |
 | `enableLogging` | `Bool` | `false` | Emit log entries (see [Logging](#logging)). |
 | `allowCompromisedDevices` | `Bool` | `false` | `true` lets card payments run on a jailbroken or hooked test device, and the SDK only logs a warning that names what it found. **Debug builds only:** in any other build, such as one for the App Store or TestFlight, the SDK ignores it and logs a warning, and a compromised device is refused as with `false` ([Security](#security)). |
 | `applePay` | `PayriffApplePayConfig?` | `nil` | Apple Pay with your merchant ID (`merchant.…`) and an optional merchant name; `nil` never offers Apple Pay ([Apple Pay](#apple-pay)). |
@@ -562,18 +562,18 @@ The look is set on the view itself: `PayriffPaymentViewStyle` for the payment vi
 
 ### Regions
 
-`region` and `environment` pick the host of Payriff's API. The SDK calls only that host: every card call, the 3-D Secure callback check, [certificate pinning](#security) and the paths kept in [logs](#logging) follow it.
+`.sa` still works as a deprecated alias of `.ksa` until 2.0. `region` and `environment` pick the host of Payriff's API. The SDK calls only that host: every card call, the 3-D Secure callback check, [certificate pinning](#security) and the paths kept in [logs](#logging) follow it.
 
 | `region` | `environment` | API base URL (`config.apiBaseURL`) |
 |---|---|---|
 | `.az` (default) | `.production` | `https://api.payriff.com` |
 | `.az` | `.sandbox` | `https://sb-api.payriff.com` (provisional) |
-| `.sa` | `.production` | `https://api.gccpay.sa` |
-| `.sa` | `.sandbox` | `https://api.gccpay.sa`: **no sandbox** |
+| `.ksa` | `.production` | `https://api.gccpay.sa` |
+| `.ksa` | `.sandbox` | `https://api.gccpay.sa`: **no sandbox** |
 
-> **Warning: region `sa` has no sandbox.** With `region: .sa` and `environment: .sandbox`, card payments go to production (`https://api.gccpay.sa`) and **charge real cards**. `configure` then logs the warning `Region sa has no sandbox: card payments go to production (https://api.gccpay.sa) and charge real cards.` (turn on `enableLogging` to see it). Test region `sa` only with real orders you mean to pay.
+> **Warning: region `ksa` has no sandbox.** With `region: .ksa` and `environment: .sandbox`, card payments go to production (`https://api.gccpay.sa`) and **charge real cards**. `configure` then logs the warning `Region ksa has no sandbox: card payments go to production (https://api.gccpay.sa) and charge real cards.` (turn on `enableLogging` to see it). Test region `ksa` only with real orders you mean to pay.
 
-For Saudi Arabia, configure `PayriffConfig(publishableKey: "pr_pk_live_…", region: .sa)`. Your server creates the orders on the same host, `https://api.gccpay.sa` (`POST /api/v3/orders`), because the SDK looks the order up there. The publishable key rule, the client secret, the endpoints, 3-D Secure and the results are the same in both regions.
+For Saudi Arabia, configure `PayriffConfig(publishableKey: "pr_pk_live_…", region: .ksa)`. Your server creates the orders on the same host, `https://api.gccpay.sa` (`POST /api/v3/orders`), because the SDK looks the order up there. The publishable key rule, the client secret, the endpoints, 3-D Secure and the results are the same in both regions.
 
 ## Handling `PayriffResult`
 
@@ -652,6 +652,7 @@ Each `PayriffLogEntry` has a `level` (`debug`, `info`, `warning`, `error`), a `m
 - They do contain order ids, statuses, amounts and the paths of Payriff's API URLs. Keep them in your own diagnostics and do not forward `onLog` to third-party analytics or crash reporters.
 - URLs never show a user name, password, query or fragment. Only URLs of Payriff's API hosts (`api.payriff.com`, `sb-api.payriff.com` and `api.gccpay.sa`) show their path, and a path segment of 16 or more characters only as its first and last 4 characters (`https://api.payriff.com/api/v3/client/orders/7c9e…0ae7/pay`). Any other host, such as a bank's 3-D Secure page, shows as `https://host[:port]` only, and other schemes only as `<scheme>:…`. The same rule applies to the request and response details below and to the URLs in their bodies.
 - Debug builds also log every API request and response at `debug` level as pretty-printed JSON (`HTTP request` / `HTTP response`: method, URL, headers and body), with every secret shown only as `***(<length>)` and the App Attest headers as `<redacted>`. Release builds never log them.
+- Every Client API request carries `X-Payriff-Sdk` (`s.<version>`, for example `s.1.2.0`): the SDK's platform and version, nothing else.
 
 ## Security
 
@@ -670,11 +671,18 @@ Each `PayriffLogEntry` has a `level` (`debug`, `info`, `warning`, `error`), a `m
 
 ## Device attestation
 
-When Payriff asks for it, every payment proves to Payriff's server that it comes from your genuine app on a real Apple device, with Apple's [App Attest](https://developer.apple.com/documentation/devicecheck/establishing-your-app-s-integrity). There is nothing to code: no new API and no option. Nothing changes until Payriff turns it on for your account; until then the SDK sends exactly the requests of 1.0.0.
+When Payriff asks for it, every payment proves to Payriff's server that it comes from your genuine app on a real Apple device, with Apple's [App Attest](https://developer.apple.com/documentation/devicecheck/establishing-your-app-s-integrity). There is nothing to code: no new API and no option. You set it up yourself in Payriff's dashboard. While your application's mode is `OFF`, the SDK sends no attestation.
 
-- **What the SDK does.** The order read tells the SDK whether Payriff wants attestation. Then the SDK creates an App Attest key once per install (and per Payriff host), registers it with Payriff, and keeps its key id in the Keychain: on this device only, never synchronized. Every `POST /pay`, by card or with Apple Pay and on every retry, carries a fresh assertion signed by that key, and Payriff checks it before it processes the card or the token. The payment view and the Apple Pay button register the key in the background while the customer fills in the form, so the tap on Pay waits less.
-- **Set up** (once, by you as the merchant): give Payriff your Apple **Team ID** and your app's **bundle id** (for example `ABCDE12345.com.example.shop`). Payriff accepts attestations only from the apps it knows.
-- **Environments.** No entitlement is needed. App Store and TestFlight builds attest in Apple's production environment, and builds run from Xcode in the development environment, which Payriff accepts only in its sandbox (`environment: .sandbox`). Try production with a TestFlight build. The simulator has no App Attest.
+- **What the SDK does.** The order read tells the SDK whether Payriff wants attestation. Then the SDK creates an App Attest key once per install, Payriff host and publishable key, registers it with Payriff, and keeps its key id in the Keychain: on this device only, never synchronized. An install that updates from 1.1 registers one new key. Every `POST /pay`, by card or with Apple Pay and on every retry, carries a fresh assertion signed by that key, and Payriff checks it before it processes the card or the token. The payment view and the Apple Pay button register the key in the background while the customer fills in the form, so the tap on Pay waits less.
+- **Set up** (once, by you in Payriff's dashboard):
+  1. **Publishable key ▸ Allowed app IDs:** add your app's bundle id without the Team ID, for example `com.example.shop`. Payriff reads the Team ID from Apple's attestation itself. Without the bundle id Payriff cannot recognise your app, and `ENFORCE` cannot be turned on. While the list is not empty, an app that is not on it cannot use the key: HTTP 401, `UNAUTHORIZED`.
+  2. **Application ▸ Device attestation:** the mode, `OFF`, `MONITOR` or `ENFORCE`. `MONITOR` never blocks a payment; it only records the results. The page shows the statistics of the last 7 days: the passes and the reasons of the failures.
+- **Turn it on in this order:**
+  1. `MONITOR` for 1–2 weeks, and watch the statistics.
+  2. Make sure all your active users run an SDK version with attestation, 1.1.0 or later: `ENFORCE` blocks the payments of older versions (code `14032`). Force an update if needed.
+  3. Then `ENFORCE`. It can be turned on only after a pass in the last 7 days.
+- **Websites.** In `ENFORCE`, web payments of the same Payriff application (Payriff.js in a browser) are blocked. Do not turn on `ENFORCE` for an application that a website also uses.
+- **Environments.** No entitlement is needed. Production accepts only Apple's production App Attest environment: App Store and TestFlight builds. Builds run from Xcode attest in the development environment, which only Payriff's sandbox (`environment: .sandbox`) accepts; on iOS 27 an Xcode build fails in production too. Test production with a TestFlight build. The simulator has no App Attest.
 - **Payriff's backend decides; the device never blocks a payment.** If attestation fails, for example on the simulator or without a connection to Apple, or takes more than 10 s, the payment still goes to Payriff with the reason (`X-Integrity-Error`). When Payriff refuses the device, the payment ends with `.failed` and `DEVICE_COMPROMISED` (`payriffCode` `14030`), and the payment view behaves as on a jailbroken device. If Payriff does not know the key (`14031`, for example after a restore), the SDK registers a new one and sends the payment once more.
 
 ## Privacy and screen protection
@@ -698,7 +706,7 @@ When Payriff asks for it, every payment proves to Payriff's server that it comes
 
 - **No payment UI on macOS.** The macOS target exists only for `swift test` of the UI-free core.
 - **Sandbox host.** `https://sb-api.payriff.com` is provisional until Payriff confirms the sandbox host.
-- **No Saudi sandbox.** Region `sa` has no sandbox: `environment: .sandbox` pays on `https://api.gccpay.sa`, in production, and charges real cards ([Regions](#regions)).
+- **No Saudi sandbox.** Region `ksa` has no sandbox: `environment: .sandbox` pays on `https://api.gccpay.sa`, in production, and charges real cards ([Regions](#regions)).
 - **Process death.** If iOS terminates the app during a payment, the pending `confirmCardPayment` call is gone; reconcile the order on your server.
 - **Apple Pay testing.** Payriff's sandbox has no wallets, and the simulator's Apple Pay returns no payment data (`WALLET_FAILED`): test Apple Pay on a device, in production.
 
@@ -712,7 +720,7 @@ When Payriff asks for it, every payment proves to Payriff's server that it comes
    cp Example/Config/Secrets.example.xcconfig Example/Config/Secrets.xcconfig
    ```
 
-   `Secrets.xcconfig` is git-ignored and only **Debug** builds read it. Its values reach the app through Info.plist. Besides `PAYRIFF_PUBLISHABLE_KEY` it may set `PAYRIFF_ENVIRONMENT` (`sandbox` or `production`), `PAYRIFF_REGION` (`az` or `sa`) and `PAYRIFF_APPLE_PAY_MERCHANT_ID`; without them the app uses `sandbox`, `az` and no Apple Pay from `Example/Config/Example.xcconfig`. Region `sa` has no sandbox: its payments go to production and charge real cards. Payriff only accepts apps it knows: ask Payriff to allow the bundle id `com.payriff.example.ios` for your publishable key.
+   `Secrets.xcconfig` is git-ignored and only **Debug** builds read it. Its values reach the app through Info.plist. Besides `PAYRIFF_PUBLISHABLE_KEY` it may set `PAYRIFF_ENVIRONMENT` (`sandbox` or `production`), `PAYRIFF_REGION` (`az` or `ksa`; the old `sa` still reads as `ksa`) and `PAYRIFF_APPLE_PAY_MERCHANT_ID`; without them the app uses `sandbox`, `az` and no Apple Pay from `Example/Config/Example.xcconfig`. Region `ksa` has no sandbox: its payments go to production and charge real cards. In Payriff's dashboard, add the bundle id `com.payriff.example.ios` to your publishable key's Allowed app IDs ([Device attestation](#device-attestation)).
 
    **Apple Pay** (optional): set `PAYRIFF_APPLE_PAY_MERCHANT_ID = merchant.…` to your merchant ID; the app passes it to `PayriffConfig.applePay`. The example target has no Apple Pay capability, because signing fails for a team without such a merchant ID. To try Apple Pay, select your own team, then in Xcode open the `PayriffExample` target ▸ Signing & Capabilities ▸ **+ Capability** ▸ **Apple Pay**, and tick the same merchant ID (Xcode adds `com.apple.developer.in-app-payments` to an entitlements file). Do not commit that change. Without the capability, a tap on the Apple Pay button ends with `WALLET_FAILED` ("Apple Pay could not be shown…"). Apple Pay runs only in production, on a device, with real cards ([Apple Pay](#apple-pay)).
 
@@ -735,14 +743,14 @@ Debug builds also write the SDK log to `Documents/payriff-sdk.log` in the app's 
 | `.failed` with `NOT_CONFIGURED` | Call `Payriff.configure` first. |
 | `INVALID_CONFIG` | Set `publishableKey` to your `pr_pk_live_…` key; a secret key is never accepted. |
 | `INVALID_ORDER` | Pass the order id and the `pr_cs_…` client secret your server received. |
-| `UNAUTHORIZED` | The publishable key is wrong or revoked, or the app is not allowed for it, or it belongs to the other environment or region. |
+| `UNAUTHORIZED` | The publishable key is wrong or revoked, or it belongs to the other environment or region, or your bundle id is not in the key's Allowed app IDs in Payriff's dashboard ([Device attestation](#device-attestation)). |
 | `SESSION_EXPIRED` | The order does not exist in this environment or region, or its client secret expired: create a new order. |
 | `ORDER_NOT_PAYABLE` | The order was already paid, cancelled or expired, or does not accept cards. |
 | `NETWORK_ERROR`: "Payriff's server certificate could not be verified." | A proxy (Charles, Proxyman, mitmproxy) or a network that intercepts TLS sits between the app and Payriff, or the device's date is wrong. The SDK's connections are pinned: turn the proxy off. Debug builds log the traffic ([Logging](#logging)). |
 | `DEVICE_COMPROMISED` on a test device | The device is jailbroken, a hooking tool such as Frida runs, or a debugger is attached to an App Store or TestFlight build. Turn on `enableLogging` to see which signal matched. For development, set `allowCompromisedDevices` and run a debug build ([Security](#security)). |
 | `DEVICE_COMPROMISED` although `allowCompromisedDevices` is on | The setting works only in debug builds. A Release build (App Store, TestFlight, ad hoc) ignores it and logs `allowCompromisedDevices is ignored outside debug builds`. Run the Debug configuration on the test device. |
 | The payment view's Pay button stays disabled | The order is still loading, cannot be paid by card or did not load (the line under the button says why), the form is not complete, or card payments are refused on this device ([Security](#security)). |
-| No Apple Pay button | `PayriffConfig.applePay` is not set or not valid (see the `Invalid Apple Pay configuration` warning), the order is not `CREATED`/`PENDING` or has no amount or currency, the device is compromised, or it has no Visa or Mastercard (or, in region `sa`, mada) in Wallet. The order's payment methods do not matter. With `enableLogging`, the `Apple Pay offered: false (…)` line names the reason. |
+| No Apple Pay button | `PayriffConfig.applePay` is not set or not valid (see the `Invalid Apple Pay configuration` warning), the order is not `CREATED`/`PENDING` or has no amount or currency, the device is compromised, or it has no Visa or Mastercard (or, in region `ksa`, mada) in Wallet. The order's payment methods do not matter. With `enableLogging`, the `Apple Pay offered: false (…)` line names the reason. |
 | Apple Pay fails at `/pay` | The button shows by your configuration only; whether Payriff accepts the Apple Pay token for your account is a matter for Payriff's backend. `onResult` gets Payriff's error; ask Payriff to enable Apple Pay. |
 | `WALLET_FAILED`: "Apple Pay could not be shown…" | The app has no Apple Pay capability, or it has another merchant ID than `PayriffConfig.applePay`. |
 | Need more detail | Set `enableLogging: true` and read `PayriffLogger.onLog` or the Xcode console. |

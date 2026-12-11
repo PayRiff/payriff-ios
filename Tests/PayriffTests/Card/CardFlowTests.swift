@@ -526,6 +526,34 @@ struct CardFlowTests {
         #expect(try await harness.finish() == .success(Self.paid()))
     }
 
+    @Test("X-Payriff-Sdk (CONTRACT §16.3, revision 17): every Client API request of a payment carries s.<version>; the 3-D Secure pages never do")
+    func sdkHeaderOnlyOnClientAPI() async throws {
+        let harness = CardFlowHarness([
+            .order: [Bodies.order()],
+            .pay: [Bodies.method],
+            .threeDS: [Bodies.challenge],
+            .status: [Bodies.status("APPROVED")],
+        ])
+        harness.start()
+        try await harness.waitForSheet()
+        _ = harness.flow.decideNavigation(to: Bodies.callback, isMainFrame: true, inPopup: false)
+        _ = harness.flow.decideNavigation(to: Bodies.merchantReturn, isMainFrame: true, inPopup: false)
+        #expect(try await harness.finish() == .success(Self.paid()))
+        #expect(Set(harness.api.routes) == [.order, .pay, .threeDS, .status])
+        for request in harness.api.requests {
+            #expect(request.value(forHTTPHeaderField: "X-Payriff-Sdk") == "s." + Payriff.version, "\(request.url?.path ?? "")")
+        }
+        guard case .startMethod(let frames)? = harness.ui.events.first else {
+            Issue.record("expected the hidden method web views first: \(harness.ui.events)")
+            return
+        }
+        let pages = frames + harness.ui.loadedRequests
+        #expect(pages.count == 3, "two method frames and the challenge")
+        for page in pages {
+            #expect(page.value(forHTTPHeaderField: "X-Payriff-Sdk") == nil, "\(page.url?.absoluteString ?? "")")
+        }
+    }
+
     @Test("3DS Method: /three-ds waits for the first pages of the hidden web views, at most 10 s")
     func methodWaitsForFirstPages() async throws {
         // The pages load: /three-ds only afterwards.

@@ -62,7 +62,8 @@ extension GlobalStateTests {
         #expect(sandbox.url?.absoluteString == "https://sb-api.payriff.com/api/v3/client/orders/o%201")
         #expect(sandbox.value(forHTTPHeaderField: "X-Client-App-Id") == "com.payriff.example.ios")
         #expect(sandbox.value(forHTTPHeaderField: "Authorization") == nil)
-        #expect(Set((sandbox.allHTTPHeaderFields ?? [:]).keys) == ["Accept", "X-Client-App-Id", "X-Client-Secret", "X-Public-Key"])
+        #expect(Set((sandbox.allHTTPHeaderFields ?? [:]).keys) == ["Accept", "X-Client-App-Id", "X-Client-Secret", "X-Payriff-Sdk", "X-Public-Key"])
+        #expect(sandbox.value(forHTTPHeaderField: "X-Payriff-Sdk") == "s." + Payriff.version)
         #expect(PayriffConfig(environment: .sandbox).apiBaseURL == URL(string: "https://sb-api.payriff.com"))
         #expect(PayriffConfig(environment: .production).apiBaseURL == URL(string: "https://api.payriff.com"))
 
@@ -74,14 +75,15 @@ extension GlobalStateTests {
         #expect(production.value(forHTTPHeaderField: "X-Client-App-Id") == nil)
         #expect(try Payriff.cardContext(orderId: "o1", clientSecret: Self.clientSecret).get().apiHost == "api.payriff.com")
 
-        // Region sa calls api.gccpay.sa with the same headers; it has no sandbox, so the sandbox
+        // Region ksa calls api.gccpay.sa with the same headers; it has no sandbox, so the sandbox
         // goes there too, and its gateway callbacks are recognized on that host.
         for environment in PayriffEnvironment.allCases {
-            Payriff.configure(PayriffConfig(publishableKey: Self.publishableKey, environment: environment, region: .sa))
+            Payriff.configure(PayriffConfig(publishableKey: Self.publishableKey, environment: environment, region: .ksa))
             _ = try await Payriff.retrieveOrder(orderId: "o1", clientSecret: Self.clientSecret)
             let saudi = try #require(transport.requests.last)
             #expect(saudi.url?.absoluteString == "https://api.gccpay.sa/api/v3/client/orders/o1", "\(environment)")
-            #expect(Set((saudi.allHTTPHeaderFields ?? [:]).keys) == ["Accept", "X-Client-Secret", "X-Public-Key"])
+            #expect(Set((saudi.allHTTPHeaderFields ?? [:]).keys) == ["Accept", "X-Client-Secret", "X-Payriff-Sdk", "X-Public-Key"])
+            #expect(saudi.value(forHTTPHeaderField: "X-Payriff-Sdk") == "s." + Payriff.version)
             #expect(try Payriff.cardContext(orderId: "o1", clientSecret: Self.clientSecret).get().apiHost == "api.gccpay.sa")
         }
 
@@ -108,7 +110,7 @@ extension GlobalStateTests {
         #expect(Mirror(reflecting: config).children.map(\.label) == ["publishableKey", "environment", "region", "language", "enableLogging", "allowCompromisedDevices", "applePay"])
         #expect(PayriffConfig(publishableKey: "abc").description.contains("publishableKey: ***(3)"))
         #expect(PayriffConfig().description == "PayriffConfig(publishableKey: nil, environment: production, region: az, language: nil, enableLogging: false, allowCompromisedDevices: false, applePay: nil)")
-        #expect(PayriffConfig(region: .sa).description.contains("environment: production, region: sa, language: nil"))
+        #expect(PayriffConfig(region: .ksa).description.contains("environment: production, region: ksa, language: nil"))
         #expect(PayriffConfig(allowCompromisedDevices: true).description.hasSuffix("allowCompromisedDevices: true, applePay: nil)"))
         #expect(!PayriffConfig().allowCompromisedDevices, "card payments are refused on a compromised device by default")
     }

@@ -10,7 +10,7 @@ import UIKit
 /// and shows itself only when Apple Pay is offered (CONTRACT §17.3): ``PayriffConfig/applePay`` is
 /// set and valid, the device is not compromised, the order is `CREATED` or `PENDING` with an amount
 /// and a currency, whatever its payment methods (CONTRACT revision 10), and the device can pay with
-/// Apple Pay (Visa or Mastercard, and mada in region `sa`). Until then it has no size, and
+/// Apple Pay (Visa or Mastercard, and mada in region `ksa`). Until then it has no size, and
 /// ``onAvailabilityChange`` says when that changes.
 ///
 /// A tap opens the Apple Pay sheet. The token is paid with Payriff's Client API; 3-D Secure, when

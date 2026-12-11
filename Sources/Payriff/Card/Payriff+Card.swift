@@ -34,8 +34,8 @@ extension Payriff {
     ///
     /// With `preparingAttestation` (the payment view and the Apple Pay button), an order that asks
     /// for attestation and is `CREATED` or `PENDING` warms App Attest up in the background: a key
-    /// is registered when the API host has none. The read never waits for it, and it never shows
-    /// an error.
+    /// is registered when the API host and the publishable key have none. The read never waits for
+    /// it, and it never shows an error.
     static func readOrder(orderId: String, clientSecret: String, preparingAttestation: Bool = false) async throws(PayriffError) -> ClientAPIClient.OrderRead {
         let context = try cardContext(orderId: orderId, clientSecret: clientSecret).get()
         let attestor = services.appAttestor

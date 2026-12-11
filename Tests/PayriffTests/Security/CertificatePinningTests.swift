@@ -168,7 +168,7 @@ struct CertificatePinningTests {
         #expect(!CertificatePinning.containsPinnedKey(current, pins: []))
     }
 
-    @Test("The pin check accepts the chain api.gccpay.sa serves (region sa) through its pinned GTS Root R1")
+    @Test("The pin check accepts the chain api.gccpay.sa serves (region ksa) through its pinned GTS Root R1")
     func gccpayPinCheck() throws {
         let vectors = try Self.vectors()
         let gccpay = try Self.ders(vectors.gccpayChain)

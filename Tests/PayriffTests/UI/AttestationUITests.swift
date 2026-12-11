@@ -13,6 +13,9 @@ extension GlobalStateTests {
     struct AttestationUI {
         typealias Bodies = CardBodies
 
+        /// The configured publishable key's Keychain account on api.payriff.com (CONTRACT §21.5).
+        private static let account = AppAttestKeyAccount.account(host: AttestationFixtures.host, publishableKey: GlobalStateTests.publishableKey)
+
         /// The SDK with Apple Pay on a fake device, App Attest of fakes and a fake Client API whose
         /// order asks for attestation.
         private func configure(pay: RoutedClientAPI.Reply = Bodies.checkStatus) -> (api: RoutedClientAPI, sheet: FakeApplePaySheet, attestation: AttestationFixture) {
@@ -45,8 +48,9 @@ extension GlobalStateTests {
             let view = PayriffPaymentView(orderId: "o1", clientSecret: GlobalStateTests.clientSecret, language: .en) { results.all.append($0) }
             view.frame = CGRect(x: 0, y: 0, width: 390, height: 1000)
             view.appear()
+            let account = Self.account
             try await waitUntil(timeout: 10, "the order and the warm-up") {
-                view.state.loadedOrder != nil && attestation.keys.all[AttestationFixtures.host] != nil
+                view.state.loadedOrder != nil && attestation.keys.all[account] != nil
             }
             return view
         }
@@ -113,7 +117,8 @@ extension GlobalStateTests {
             let results = Results()
             let button = PayriffApplePayButton(orderId: "o1", clientSecret: GlobalStateTests.clientSecret, onResult: { results.all.append($0) })
             button.appear()
-            try await waitUntil(timeout: 10, "the decision and the warm-up") { button.isOffered && attestation.keys.all[AttestationFixtures.host] != nil }
+            let account = Self.account
+            try await waitUntil(timeout: 10, "the decision and the warm-up") { button.isOffered && attestation.keys.all[account] != nil }
             #expect(button.orderAttestation?.challenge == AttestationFixtures.challenge)
             button.paymentButton.tapped()
             try await waitUntil(timeout: 10, "the Apple Pay sheet") { sheet.isShown }

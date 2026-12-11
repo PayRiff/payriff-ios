@@ -93,9 +93,11 @@ extension GlobalStateTests {
         }
     }
 
-    @Test("readOrder with preparingAttestation warms App Attest up in the background: once per host, only for an open order; retrieveOrder never does")
+    @Test("readOrder with preparingAttestation warms App Attest up in the background: once per host and publishable key, only for an open order; retrieveOrder never does")
     func attestationWarmUp() async throws {
         typealias Bodies = CardBodies
+        // The configured publishable key's account on api.payriff.com (CONTRACT §21.5).
+        let account = AppAttestKeyAccount.account(host: AttestationFixtures.host, publishableKey: Self.publishableKey)
         let attestation = AttestationFixture()
         let api = RoutedClientAPI([.order: [Bodies.attestedOrder()], .appAttestKey: [AttestationFixtures.registered]])
         Payriff.services.transport = api.transport
@@ -111,8 +113,10 @@ extension GlobalStateTests {
         let read = try await Payriff.readOrder(orderId: " o1 ", clientSecret: Self.clientSecret, preparingAttestation: true)
         #expect(read.attestation?.challenge == AttestationFixtures.challenge)
         #expect(read.order == order)
-        try await waitUntil(timeout: 10, "the warm-up") { attestation.keys.all[AttestationFixtures.host] != nil }
+        try await waitUntil(timeout: 10, "the warm-up") { attestation.keys.all[account] != nil }
+        #expect(attestation.keys.all.keys.sorted() == [account])
         #expect(api.requests(.appAttestKey).count == 1)
+        #expect(api.requests(.appAttestKey).first?.value(forHTTPHeaderField: "X-Payriff-Sdk") == "s." + Payriff.version)
         #expect(api.requests(.appAttestKey).first?.url?.path == "/api/v3/client/orders/o1/app-attest-key", "the trimmed order id")
         #expect(attestation.service.count(.generateAssertion) == 0, "a warm-up never asserts")
         _ = try await Payriff.readOrder(orderId: "o1", clientSecret: Self.clientSecret, preparingAttestation: true)

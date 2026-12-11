@@ -681,16 +681,16 @@ extension GlobalStateTests {
             #expect(view.form.sectionViews.first?.titleLabel.text == "Ad", "the configuration's, where the view has none")
         }
 
-        @Test("Region sa: the device language falls back to Arabic, and Arabic is right to left")
+        @Test("Region ksa: the device language falls back to Arabic, and Arabic is right to left")
         func regionFallback() {
-            configure(region: .sa)
+            configure(region: .ksa)
             defer { Payriff.reset() }
-            Payriff.services.deviceLanguage = { region in region == .sa ? .ar : .en }
+            Payriff.services.deviceLanguage = { region in region == .ksa ? .ar : .en }
             let form = PayriffCardForm()
             #expect(form.effectiveLanguage == .ar)
             #expect(form.semanticContentAttribute == .forceRightToLeft)
             configure(region: .az)
-            Payriff.services.deviceLanguage = { region in region == .sa ? .ar : .en }
+            Payriff.services.deviceLanguage = { region in region == .ksa ? .ar : .en }
             #expect(PayriffCardForm().effectiveLanguage == .en)
             #expect(Payriff.defaultLanguage == .en)
         }

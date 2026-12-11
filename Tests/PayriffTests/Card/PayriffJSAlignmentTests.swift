@@ -4,7 +4,7 @@ import Testing
 @testable import Payriff
 
 /// CONTRACT revision 9 (§19, Payriff.js 1.3.1) without UIKit: the 3-D Secure Method steps and
-/// timing, mada, Arabic and the Apple Pay networks of region `sa`. The method flow itself is in
+/// timing, mada, Arabic and the Apple Pay networks of region `ksa`. The method flow itself is in
 /// ``CardFlowTests``.
 @Suite("Payriff.js 1.3.1 alignment")
 struct PayriffJSAlignmentTests {
@@ -121,21 +121,21 @@ struct PayriffJSAlignmentTests {
         #expect(order.language == .ar)
     }
 
-    @Test("Device language: ar gives AR; a locale of no supported language gives EN in region az and AR in region sa")
+    @Test("Device language: ar gives AR; a locale of no supported language gives EN in region az and AR in region ksa")
     func deviceLanguage() {
         #expect(PayriffLanguage(localeIdentifier: "ar-SA", region: .az) == .ar)
         #expect(PayriffLanguage(localeIdentifier: "tr-TR", region: .az) == .en)
-        #expect(PayriffLanguage(localeIdentifier: "tr-TR", region: .sa) == .ar)
-        #expect(PayriffLanguage(localeIdentifier: "en-SA", region: .sa) == .en, "a supported language stays")
-        #expect(PayriffLanguage(localeIdentifier: "ru", region: .sa) == .ru)
+        #expect(PayriffLanguage(localeIdentifier: "tr-TR", region: .ksa) == .ar)
+        #expect(PayriffLanguage(localeIdentifier: "en-SA", region: .ksa) == .en, "a supported language stays")
+        #expect(PayriffLanguage(localeIdentifier: "ru", region: .ksa) == .ru)
         #expect(PayriffLanguage(localeIdentifier: "tr-TR") == .en, "region az by default")
-        #expect(PayriffLanguage.allCases.contains(PayriffLanguage.device(region: .sa)))
+        #expect(PayriffLanguage.allCases.contains(PayriffLanguage.device(region: .ksa)))
         #expect(PayriffLanguage.device == PayriffLanguage.device(region: .az))
     }
 
     // MARK: - Apple Pay networks (CONTRACT §19.4)
 
-    @Test("wallet.json applePayNetworks: [visa, masterCard] in region az; mada first in region sa")
+    @Test("wallet.json applePayNetworks: [visa, masterCard] in region az; mada first in region ksa")
     func applePayNetworks() throws {
         let raw = try #require(try JSONSerialization.jsonObject(with: Vectors.data("wallet")) as? [String: Any])
         let networks = try #require(raw["applePayNetworks"] as? [String: Any])
@@ -143,7 +143,7 @@ struct PayriffJSAlignmentTests {
             #expect(region.applePayNetworkNames == networks[region.rawValue] as? [String], "\(region)")
         }
         let request = ApplePayRequest(merchantIdentifier: "merchant.x", countryCode: "SA", currencyCode: "SAR", label: "Shop", amount: "1.00")
-        #expect(request.region == .sa)
+        #expect(request.region == .ksa)
         #expect(request.networkNames == ["mada", "visa", "masterCard"])
         #expect(ApplePayRequest(merchantIdentifier: "merchant.x", countryCode: "AZ", currencyCode: "AZN", label: "Shop", amount: "1.00").networkNames == ["visa", "masterCard"])
     }

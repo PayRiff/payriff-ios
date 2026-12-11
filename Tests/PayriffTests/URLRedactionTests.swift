@@ -26,7 +26,7 @@ struct URLRedactionTests {
         // An @ in the path or the query is not user info.
         ("https://api.payriff.com/r/@o1", "https://api.payriff.com/r/@o1"),
         ("https://api.payriff.com?email=a@b.example", "https://api.payriff.com"),
-        // Region sa's host keeps its path like api.payriff.com.
+        // Region ksa's host keeps its path like api.payriff.com.
         ("https://api.gccpay.sa/api/v3/client/orders/o1?x=1#y", "https://api.gccpay.sa/api/v3/client/orders/o1"),
         ("https://api.gccpay.sa/api/v3/gateway/bank/callback/ORD-1", "https://api.gccpay.sa/api/v3/gateway/bank/callback/ORD-1"),
     ])

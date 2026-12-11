@@ -518,14 +518,14 @@ extension GlobalStateTests {
             recorder.install()
             defer { PayriffLogger.onLog = nil }
             let checks = DeviceCheckCounter()
-            configure(canPay: false, region: .sa, enableLogging: true, deviceChecks: checks)
+            configure(canPay: false, region: .ksa, enableLogging: true, deviceChecks: checks)
             defer { Payriff.reset() }
             var loaded = 0
             let view = PayriffPaymentView(orderId: "o1", clientSecret: GlobalStateTests.clientSecret, language: .en)
             view.frame = CGRect(x: 0, y: 0, width: 390, height: 1000)
             view.onOrderLoaded = { _ in loaded += 1 }
             view.appear()
-            #expect(checks.regions == [.sa], "asked at once, with mada, Visa and Mastercard")
+            #expect(checks.regions == [.ksa], "asked at once, with mada, Visa and Mastercard")
             #expect(view.applePayButton.isHidden && view.walletDivider.isHidden, "a no never shows the button")
             try await waitUntil(timeout: 10, "the order") { loaded == 1 }
             #expect(view.applePayButton.isHidden && view.walletDivider.isHidden)

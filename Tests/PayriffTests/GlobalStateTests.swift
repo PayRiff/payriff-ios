@@ -52,7 +52,7 @@ struct GlobalStateTests {
         #expect(transport.requests.isEmpty, "nothing is sent with an invalid configuration")
     }
 
-    @Test("configure logs card_api.json's hosts warning once per call (region sa has no sandbox), only with enableLogging", arguments: CardVectors.hostCases)
+    @Test("configure logs card_api.json's hosts warning once per call (region ksa has no sandbox), only with enableLogging", arguments: CardVectors.hostCases)
     func regionWarning(_ vector: CardAPIVectors.HostCase) throws {
         let recorder = LogRecorder()
         recorder.install()
@@ -95,8 +95,8 @@ struct GlobalStateTests {
         #expect(!recorder.all.contains { $0.message.contains(Self.publishableKey) })
         Payriff.configure(PayriffConfig(enableLogging: true))
         #expect(recorder.contains("environment=production region=az publishableKey=none language=device"))
-        Payriff.configure(PayriffConfig(region: .sa, enableLogging: true))
-        #expect(recorder.contains("environment=production region=sa publishableKey=none language=device"))
+        Payriff.configure(PayriffConfig(region: .ksa, enableLogging: true))
+        #expect(recorder.contains("environment=production region=ksa publishableKey=none language=device"))
         #expect(Log.redactedURL(URL(string: "https://user:pass@acs.bank.example/challenge?id=1#x")) == "https://acs.bank.example")
         PayriffLogger.onLog = nil
     }

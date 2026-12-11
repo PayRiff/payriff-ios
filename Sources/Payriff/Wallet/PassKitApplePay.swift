@@ -12,7 +12,7 @@ struct PassKitApplePay: ApplePayPlatform {
     }
 
     /// Whether the device can pay with the region's networks (CONTRACT §19.4): mada, Visa or
-    /// Mastercard in region `sa`, Visa or Mastercard otherwise.
+    /// Mastercard in region `ksa`, Visa or Mastercard otherwise.
     func canMakePayments(region: PayriffRegion) -> Bool {
         #if canImport(PassKit) && canImport(UIKit)
         return PKPaymentAuthorizationController.canMakePayments(

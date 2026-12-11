@@ -1,3 +1,20 @@
+## [1.2.0] - 2026-12-11
+
+The SDK version header and the App Attest key per publishable key (CONTRACT revision 17), and the region `ksa` (revision 16). Device attestation is now set up in Payriff's dashboard.
+
+### Added
+
+- Every Client API request sends `X-Payriff-Sdk: s.<version>`, for example `s.1.2.0`: the order, `/pay` by card and with Apple Pay, the 3-D Secure step, the status and the App Attest key registration. It carries only the SDK's platform and version, so Payriff can see which SDK versions an application's users run before it turns on `ENFORCE`; the debug HTTP lines show it as is. Nothing else gets it: not the 3-D Secure pages, not Apple.
+
+### Changed
+
+- The App Attest key is kept per Payriff host **and publishable key**: its Keychain account is `<API host>/<SHA-256 of the publishable key>`. Payriff binds a key to the application of the publishable key that registered it, so an app that uses two publishable keys gets a key for each. The 1.1 item, kept per host alone, is deleted and never reused, so every install registers one new key after the update.
+- Device attestation is set up in Payriff's dashboard, no longer through Payriff: add your bundle id, without the Team ID, to the publishable key's **Allowed app IDs**, and pick the mode (`OFF`, `MONITOR` or `ENFORCE`) under the application's **Device attestation**. The README's [Device attestation](README.md#device-attestation) says how, and in which order.
+- The Saudi region is now `PayriffRegion.ksa` (raw value `"ksa"`), matching Payriff.js's KSA (CONTRACT revision 16). Its host is still `https://api.gccpay.sa` and its Apple Pay country code is still `SA`.
+- `.sa` keeps working as a deprecated alias of `.ksa` until 2.0, and `PayriffRegion(rawValue: "sa")` still gives `.ksa`, so `Codable` data and settings written with 1.1 still read. Encoding writes `"ksa"`.
+- Logs, `PayriffConfig`'s description and the no-sandbox warning say `ksa`: `Region ksa has no sandbox: card payments go to production (https://api.gccpay.sa) and charge real cards.`
+- `Payriff.version` is `nonisolated`, so it can be read off the main actor.
+
 ## [1.1.1] - 2026-12-01
 
 ### Fixed

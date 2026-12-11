@@ -183,7 +183,7 @@ struct WalletVectorTests {
 
     // MARK: applePayRequests
 
-    @Test("wallet.json applePayRequests: merchant identifier, country, currency, Visa and Mastercard (and mada in region sa) with 3-D Secure, one final total line", arguments: WalletVectors.applePayRequestCases)
+    @Test("wallet.json applePayRequests: merchant identifier, country, currency, Visa and Mastercard (and mada in region ksa) with 3-D Secure, one final total line", arguments: WalletVectors.applePayRequestCases)
     func applePayRequests(_ vector: WalletVectors.ApplePayRequestCase) throws {
         let region = try #require(PayriffRegion(rawValue: vector.region))
         let config = PayriffApplePayConfig(merchantIdentifier: vector.config.merchantIdentifier, merchantName: vector.config.merchantName)
@@ -242,7 +242,7 @@ struct WalletVectorTests {
         #expect(AppDisplayName.resolve(displayName: " Payriff Example ", bundleName: "PayriffExample") == "Payriff Example")
         #expect(AppDisplayName.resolve(displayName: "  ", bundleName: " PayriffExample ") == "PayriffExample")
         #expect(AppDisplayName.resolve(displayName: nil, bundleName: nil) == nil)
-        #expect(PayriffRegion.az.countryCode == "AZ" && PayriffRegion.sa.countryCode == "SA")
+        #expect(PayriffRegion.az.countryCode == "AZ" && PayriffRegion.ksa.countryCode == "SA")
     }
 
     // MARK: payRequests (Apple Pay)
@@ -269,6 +269,9 @@ struct WalletVectorTests {
         for name in vector.requiredHeaders {
             #expect(request.value(forHTTPHeaderField: name)?.isEmpty == false, "\(name)")
         }
+        // CONTRACT §16.3, §17.7 (revision 17): the wallet /pay sends X-Payriff-Sdk too.
+        #expect(vector.requiredHeaders.contains("X-Payriff-Sdk"))
+        #expect(request.value(forHTTPHeaderField: "X-Payriff-Sdk") == "s." + Payriff.version)
         let sent = Set((request.allHTTPHeaderFields ?? [:]).keys.map { $0.lowercased() })
         for name in vector.absentHeaders {
             #expect(!sent.contains(name.lowercased()), "\(name) must not be sent")

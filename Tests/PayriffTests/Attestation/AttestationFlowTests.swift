@@ -9,7 +9,7 @@ import Testing
 struct AttestationFlowTests {
     typealias Bodies = CardBodies
 
-    private static let host = AttestationFixtures.host
+    private static let account = AttestationFixtures.account
     private static func keyId(_ n: Int) -> String { FakeAppAttestService.keyId(n) }
 
     /// A card payment of an order that asks for attestation, paid at once.
@@ -44,7 +44,7 @@ struct AttestationFlowTests {
         #expect(harness.api.routes == [.order, .appAttestKey, .pay, .status])
         let pay = try #require(harness.api.requests(.pay).first)
         #expect(AttestationFixtures.attestationHeaders(pay) == AttestationFixtures.assertionHeaders(keyId: Self.keyId(1), assertion: 1))
-        #expect(harness.attestation.keys.all == [Self.host: Self.keyId(1)])
+        #expect(harness.attestation.keys.all == [Self.account: Self.keyId(1)])
         #expect(harness.attestation.service.calls == [
             .generateKey,
             .attestKey(keyId: Self.keyId(1), clientDataHash: AttestationBinding.attestationClientDataHash(challenge: AttestationFixtures.challenge)),
@@ -58,7 +58,7 @@ struct AttestationFlowTests {
 
     @Test("A stored key is used without registering; the next payment asserts again with it, a fresh assertion each time")
     func storedKey() async throws {
-        let attestation = AttestationFixture(keys: [Self.host: "U3RvcmVkS2V5"])
+        let attestation = AttestationFixture(keys: [Self.account: "U3RvcmVkS2V5"])
         let first = cardHarness(attestation: attestation)
         #expect(try await first.run().type == "success")
         #expect(first.api.routes == [.order, .pay, .status])
@@ -85,7 +85,7 @@ struct AttestationFlowTests {
             AttestationFixtures.assertionHeaders(keyId: Self.keyId(2), assertion: 1),
         ])
         #expect(failing.api.routes == [.order, .appAttestKey, .pay, .appAttestKey, .pay, .status])
-        #expect(failing.attestation.keys.all == [Self.host: Self.keyId(2)])
+        #expect(failing.attestation.keys.all == [Self.account: Self.keyId(2)])
     }
 
     @Test("App Attest unsupported (the simulator): X-Integrity-Error APP_ATTEST_UNSUPPORTED, nothing is called, the payment goes on")
@@ -99,7 +99,7 @@ struct AttestationFlowTests {
 
     @Test("DCError.invalidKey on the assertion: the stored key id is deleted, one new key is registered, and the assertion is made again")
     func invalidKeyOnce() async throws {
-        let attestation = AttestationFixture(keys: [Self.host: "R29uZUtleQ=="])
+        let attestation = AttestationFixture(keys: [Self.account: "R29uZUtleQ=="])
         attestation.service.fail(.generateAssertion, .service(.deviceCheck(code: AppAttestServiceError.invalidKeyCode)))
         let harness = cardHarness(attestation: attestation)
         #expect(try await harness.run().type == "success")
@@ -112,13 +112,13 @@ struct AttestationFlowTests {
         ])
         #expect(harness.api.routes == [.order, .appAttestKey, .pay, .status])
         #expect(AttestationFixtures.attestationHeaders(try #require(harness.api.requests(.pay).first)) == AttestationFixtures.assertionHeaders(keyId: Self.keyId(1), assertion: 1))
-        #expect(attestation.keys.all == [Self.host: Self.keyId(1)])
+        #expect(attestation.keys.all == [Self.account: Self.keyId(1)])
     }
 
     @Test("DCError.invalidKey again after the new key: only one re-registration; the attempt sends APP_ATTEST_ERROR:3")
     func invalidKeyTwice() async throws {
         let invalidKey = FakeAppAttestService.Failure.service(.deviceCheck(code: AppAttestServiceError.invalidKeyCode))
-        let attestation = AttestationFixture(keys: [Self.host: "R29uZUtleQ=="])
+        let attestation = AttestationFixture(keys: [Self.account: "R29uZUtleQ=="])
         attestation.service.fail(.generateAssertion, invalidKey, invalidKey)
         let harness = cardHarness(attestation: attestation)
         #expect(try await harness.run().type == "success")
@@ -132,7 +132,7 @@ struct AttestationFlowTests {
 
     @Test("The 10 s count from the start of the attempt's step: a slow GET order does not count, and a held assertion gives TIMEOUT after 10 s; the payment goes on")
     func timeLimitFromStepStart() async throws {
-        let attestation = AttestationFixture(keys: [Self.host: "U3RvcmVkS2V5"])
+        let attestation = AttestationFixture(keys: [Self.account: "U3RvcmVkS2V5"])
         attestation.service.hold(.generateAssertion)
         let api = RoutedClientAPI([.order: [Bodies.attestedOrder()], .pay: [Bodies.checkStatus], .status: [Bodies.status("APPROVED")]])
         let clock = attestation.clock
@@ -237,7 +237,8 @@ struct AttestationFlowTests {
 
     @Test("14031: the 14031 delete keeps a key stored meanwhile; the retry asserts with it and registers nothing")
     func keyUnknownKeepsNewerKey() async throws {
-        let attestation = AttestationFixture(keys: [Self.host: "T2xkS2V5"])
+        let account = Self.account
+        let attestation = AttestationFixture(keys: [account: "T2xkS2V5"])
         let keys = attestation.keys
         let api = RoutedClientAPI([
             .order: [Bodies.attestedOrder()],
@@ -246,8 +247,8 @@ struct AttestationFlowTests {
         ])
         // A warm-up stored a newer key while the first /pay was on its way.
         let transport = FakeTransport { request in
-            if RoutedClientAPI.route(of: request) == .pay, keys.keyId(forHost: "api.payriff.com") == "T2xkS2V5" {
-                keys.setKeyId("TmV3ZXJLZXk=", forHost: "api.payriff.com")
+            if RoutedClientAPI.route(of: request) == .pay, keys.keyId(forAccount: account) == "T2xkS2V5" {
+                keys.setKeyId("TmV3ZXJLZXk=", forAccount: account)
             }
             let (data, response) = try await api.transport.send(request)
             return ((response as? HTTPURLResponse)?.statusCode ?? 500, data)
@@ -269,7 +270,7 @@ struct AttestationFlowTests {
         #expect(await flow.run().type == "success")
         #expect(api.routes == [.order, .pay, .pay, .status])
         #expect(api.requests(.pay).map { $0.value(forHTTPHeaderField: "X-App-Attest-Key-Id") } == ["T2xkS2V5", "TmV3ZXJLZXk="])
-        #expect(keys.all == [Self.host: "TmV3ZXJLZXk="])
+        #expect(keys.all == [Self.account: "TmV3ZXJLZXk="])
     }
 
     @Test("14030 is DEVICE_COMPROMISED with or without attestation; 14031 without attestation is the §16.3 mapping, without a retry")
@@ -350,7 +351,7 @@ struct AttestationFlowTests {
         let fresh = AttestationFixture()
         let freshAPI = RoutedClientAPI([.appAttestKey: [AttestationFixtures.registered]])
         await fresh.attestor.prepare(challenge: AttestationFixtures.challenge, orderId: "o1", client: client(freshAPI)).value
-        #expect(fresh.keys.all == [Self.host: Self.keyId(1)])
+        #expect(fresh.keys.all == [Self.account: Self.keyId(1)])
         #expect(fresh.service.count(.generateAssertion) == 0)
         // Again: the key is stored.
         await fresh.attestor.prepare(challenge: AttestationFixtures.challenge, orderId: "o1", client: client(freshAPI)).value

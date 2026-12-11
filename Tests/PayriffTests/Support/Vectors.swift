@@ -130,7 +130,7 @@ enum Vectors {
         "strings": ["description", "strings"],
         // The native card flow (CONTRACT §16), asserted by CardVectorTests.
         "card_3ds_navigation": ["description", "cases"],
-        "card_api": ["description", "order", "errors", "status", "requests", "keys", "clientSecrets", "hosts"],
+        "card_api": ["description", "order", "errors", "status", "requests", "keys", "clientSecrets", "hosts", "sdkHeader"],
         "card_crypto": [
             "description", "testPublicKeySpki", "testPrivateKeyPkcs8", "aesKey", "iv", "keyIv",
             "rsaWrappedKeyIv", "aesGcm", "payriffPublicKeySpki", "payriffPublicKeySha256",

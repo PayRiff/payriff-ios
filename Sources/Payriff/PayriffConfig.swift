@@ -4,10 +4,10 @@ import Foundation
 /// API host (``PayriffConfig/apiBaseURL``).
 public enum PayriffEnvironment: String, Sendable, Hashable, Codable, CaseIterable {
     /// Live payments: API `https://api.payriff.com` in region ``PayriffRegion/az``,
-    /// `https://api.gccpay.sa` in region ``PayriffRegion/sa``.
+    /// `https://api.gccpay.sa` in region ``PayriffRegion/ksa``.
     case production
     /// Test payments: API `https://sb-api.payriff.com`, the sandbox of region ``PayriffRegion/az``
-    /// (provisional, CONTRACT §16.2). Region ``PayriffRegion/sa`` has no sandbox: its sandbox
+    /// (provisional, CONTRACT §16.2). Region ``PayriffRegion/ksa`` has no sandbox: its sandbox
     /// payments go to production (`https://api.gccpay.sa`) and charge real cards.
     case sandbox
 }
@@ -19,8 +19,23 @@ public enum PayriffRegion: String, Sendable, Hashable, Codable, CaseIterable {
     case az
     /// Saudi Arabia (GCC Pay): API `https://api.gccpay.sa`. There is no Saudi sandbox: with
     /// ``PayriffEnvironment/sandbox`` payments go to production and charge real cards, and
-    /// ``Payriff/configure(_:)`` logs a warning.
-    case sa
+    /// ``Payriff/configure(_:)`` logs a warning. Payriff.js calls this region KSA.
+    case ksa
+
+    /// The old name of ``ksa``, the same value (CONTRACT revision 16). It goes in 2.0.
+    @available(*, deprecated, renamed: "ksa")
+    public static let sa: PayriffRegion = .ksa
+
+    /// Creates the region of `rawValue`: `"az"` gives ``az``; `"ksa"`, and the old name `"sa"`
+    /// written by 1.1, give ``ksa``; anything else gives `nil`. `Codable` decoding goes through
+    /// this initializer, so data stored with 1.1 still reads; encoding writes `"ksa"`.
+    public init?(rawValue: String) {
+        switch rawValue {
+        case "az": self = .az
+        case "ksa", "sa": self = .ksa
+        default: return nil
+        }
+    }
 }
 
 /// SDK-wide configuration, passed to ``Payriff/configure(_:)``.
@@ -51,13 +66,13 @@ public struct PayriffConfig: Sendable {
 
     /// The region whose API the SDK calls. Defaults to ``PayriffRegion/az``.
     ///
-    /// ``PayriffRegion/sa`` (Saudi Arabia, GCC Pay) talks to `https://api.gccpay.sa`. It has no
+    /// ``PayriffRegion/ksa`` (Saudi Arabia, GCC Pay) talks to `https://api.gccpay.sa`. It has no
     /// sandbox: with ``PayriffEnvironment/sandbox`` payments go to production and charge real
     /// cards, and ``Payriff/configure(_:)`` logs a warning.
     public var region: PayriffRegion
 
     /// The default language of the card form and the 3-D Secure sheet. `nil` uses the device
-    /// language, which falls back to English, or to Arabic in region ``PayriffRegion/sa``.
+    /// language, which falls back to English, or to Arabic in region ``PayriffRegion/ksa``.
     /// ``PayriffCardForm/language`` takes precedence.
     public var language: PayriffLanguage?
 
@@ -102,8 +117,8 @@ public struct PayriffConfig: Sendable {
     /// |---|---|---|
     /// | `az` | production | `https://api.payriff.com` |
     /// | `az` | sandbox | `https://sb-api.payriff.com` (provisional) |
-    /// | `sa` | production | `https://api.gccpay.sa` |
-    /// | `sa` | sandbox | `https://api.gccpay.sa`: no Saudi sandbox, payments go to production |
+    /// | `ksa` | production | `https://api.gccpay.sa` |
+    /// | `ksa` | sandbox | `https://api.gccpay.sa`: no Saudi sandbox, payments go to production |
     public var apiBaseURL: URL {
         URL(string: ClientAPIHost.baseURL(region: region, environment: environment))!
     }

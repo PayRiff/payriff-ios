@@ -6,12 +6,12 @@ import PassKit
 /// The request of the Apple Pay sheet for one order (CONTRACT §17.4, §17.6, `wallet.json` →
 /// `applePayRequests`): the merchant identifier from the configuration, the region's country, the
 /// order's currency, and one total line with the merchant name and the order's amount. Visa and
-/// Mastercard with 3-D Secure, and mada first in region `sa` (CONTRACT §19.4); no shipping and no
+/// Mastercard with 3-D Secure, and mada first in region `ksa` (CONTRACT §19.4); no shipping and no
 /// contact fields.
 struct ApplePayRequest: Equatable, Sendable {
     /// The merchant identifier of ``PayriffApplePayConfig``, trimmed.
     let merchantIdentifier: String
-    /// `AZ` in region ``PayriffRegion/az``, `SA` in region ``PayriffRegion/sa``.
+    /// `AZ` in region ``PayriffRegion/az``, `SA` in region ``PayriffRegion/ksa``.
     let countryCode: String
     /// The order's currency, trimmed and upper-cased.
     let currencyCode: String
@@ -44,17 +44,17 @@ extension PayriffRegion {
     var countryCode: String {
         switch self {
         case .az: return "AZ"
-        case .sa: return "SA"
+        case .ksa: return "SA"
         }
     }
 
     /// The region's Apple Pay networks, in `wallet.json`'s names (CONTRACT §17.4, §19.4,
     /// `wallet.json` → `applePayNetworks`): Visa and Mastercard, as for cards, and mada first in
-    /// region `sa`, whose country code `SA` mada needs.
+    /// region `ksa`, whose country code `SA` mada needs.
     var applePayNetworkNames: [String] {
         switch self {
         case .az: return ["visa", "masterCard"]
-        case .sa: return ["mada", "visa", "masterCard"]
+        case .ksa: return ["mada", "visa", "masterCard"]
         }
     }
 }
@@ -87,7 +87,7 @@ enum AppDisplayName {
 ///    payment methods are not checked (CONTRACT revision 10): the merchant's configuration alone
 ///    decides, and whether Payriff takes the token at `/pay` is the backend's matter;
 /// 4. the device can pay with the region's networks through Apple Pay (Visa or Mastercard, and mada
-///    in region `sa`), with 3-D Secure.
+///    in region `ksa`), with 3-D Secure.
 enum ApplePayOffer: Equatable, Sendable {
     /// Apple Pay is offered with this request.
     case offered(ApplePayRequest)
@@ -137,7 +137,7 @@ enum ApplePayOffer: Equatable, Sendable {
             return .notOffered("the order has no amount or currency")
         }
         guard canMakePayments() else {
-            return .notOffered("this device cannot pay with Apple Pay (\(region == .sa ? "mada, Visa or Mastercard" : "Visa or Mastercard"), 3-D Secure)")
+            return .notOffered("this device cannot pay with Apple Pay (\(region == .ksa ? "mada, Visa or Mastercard" : "Visa or Mastercard"), 3-D Secure)")
         }
         return .offered(ApplePayRequest(
             merchantIdentifier: merchantIdentifier,
@@ -152,11 +152,11 @@ enum ApplePayOffer: Equatable, Sendable {
 #if canImport(PassKit)
 extension PayriffRegion {
     /// The region's Apple Pay networks (CONTRACT §17.4, §19.4): `[.visa, .masterCard]`, and
-    /// `[.mada, .visa, .masterCard]` in region `sa`.
+    /// `[.mada, .visa, .masterCard]` in region `ksa`.
     var applePayNetworks: [PKPaymentNetwork] {
         switch self {
         case .az: return [.visa, .masterCard]
-        case .sa: return [.mada, .visa, .masterCard]
+        case .ksa: return [.mada, .visa, .masterCard]
         }
     }
 }

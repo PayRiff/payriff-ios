@@ -164,6 +164,7 @@ struct TransportTests {
         #expect(request.value(forHTTPHeaderField: "X-Idempotency-Key") == "k-1")
         #expect(request.value(forHTTPHeaderField: "Accept") == "application/json")
         #expect(request.value(forHTTPHeaderField: "Content-Type") == "application/json")
+        #expect(request.value(forHTTPHeaderField: "X-Payriff-Sdk") == "s." + Payriff.version, "on the wire (CONTRACT §16.3)")
         #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
         let body = String(decoding: try #require(bodies.withLock { $0.first }), as: UTF8.self)
         #expect(body == #"{"method":"CARD","encryptedMessage":"RU5D+/w="}"#)

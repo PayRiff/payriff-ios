@@ -21,7 +21,7 @@ public enum PayriffLanguage: String, Sendable, Hashable, Codable, CaseIterable {
     /// Only the primary language subtag (the text before the first `-` or `_`) is compared,
     /// case-insensitively: `az` gives ``az``, `ru` gives ``ru``, `ar` gives ``ar`` and anything else
     /// gives ``en``. ``init(localeIdentifier:region:)`` falls back to Arabic in region
-    /// ``PayriffRegion/sa``.
+    /// ``PayriffRegion/ksa``.
     ///
     /// - Parameter localeIdentifier: A BCP 47 or POSIX-style locale identifier.
     public init(localeIdentifier: String) {
@@ -30,7 +30,7 @@ public enum PayriffLanguage: String, Sendable, Hashable, Codable, CaseIterable {
 
     /// Maps a locale identifier to a supported language, with the fallback of `region`
     /// (CONTRACT §19.3, `language.json`): a locale of no supported language gives ``en`` in region
-    /// ``PayriffRegion/az`` and ``ar`` in region ``PayriffRegion/sa``, as Payriff.js does.
+    /// ``PayriffRegion/az`` and ``ar`` in region ``PayriffRegion/ksa``, as Payriff.js does.
     ///
     /// - Parameters:
     ///   - localeIdentifier: A BCP 47 or POSIX-style locale identifier.
@@ -45,7 +45,7 @@ public enum PayriffLanguage: String, Sendable, Hashable, Codable, CaseIterable {
         case "ru": self = .ru
         case "ar": self = .ar
         case "en": self = .en
-        default: self = region == .sa ? .ar : .en
+        default: self = region == .ksa ? .ar : .en
         }
     }
 
@@ -56,7 +56,7 @@ public enum PayriffLanguage: String, Sendable, Hashable, Codable, CaseIterable {
     }
 
     /// The language derived from the user's preferred device language, with the fallback of
-    /// `region`: ``en`` in ``PayriffRegion/az``, ``ar`` in ``PayriffRegion/sa`` (CONTRACT §19.3).
+    /// `region`: ``en`` in ``PayriffRegion/az``, ``ar`` in ``PayriffRegion/ksa`` (CONTRACT §19.3).
     public static func device(region: PayriffRegion) -> PayriffLanguage {
         PayriffLanguage(localeIdentifier: Locale.preferredLanguages.first ?? Locale.current.identifier, region: region)
     }

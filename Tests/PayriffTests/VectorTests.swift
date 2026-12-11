@@ -65,7 +65,7 @@ struct VectorTests {
 
     @Test("language.json", arguments: Vectors.language)
     func language(_ vector: LanguageVector) throws {
-        // CONTRACT §19.3: a locale of no supported language falls back to AR in region sa.
+        // CONTRACT §19.3: a locale of no supported language falls back to AR in region ksa.
         let region = try #require(PayriffRegion(rawValue: vector.region ?? "az"))
         #expect(PayriffLanguage(localeIdentifier: vector.locale, region: region).rawValue == vector.expected)
         if vector.region == nil {

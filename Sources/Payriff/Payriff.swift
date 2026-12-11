@@ -18,8 +18,9 @@ import Foundation
 /// All members run on the main actor.
 @MainActor
 public enum Payriff {
-    /// The SDK version.
-    public static let version = "1.1.1"
+    /// The SDK version. Every Client API request carries it as `X-Payriff-Sdk: s.<version>`
+    /// (CONTRACT §16.3).
+    nonisolated public static let version = "1.2.0"
 
     /// Whether this device can run the SDK's payments (CONTRACT §18.8), so your app can offer
     /// another way to pay where it cannot. Always `true` on iOS: the package requires iOS 16, and
@@ -90,7 +91,7 @@ public enum Payriff {
     /// ``confirmCardPayment(_:orderId:clientSecret:from:)`` returns ``PayriffResult/failed(_:)``
     /// and ``retrieveOrder(orderId:clientSecret:)`` throws. Outside debug builds,
     /// ``PayriffConfig/allowCompromisedDevices`` is ignored, and a warning says so. Region
-    /// ``PayriffRegion/sa`` with ``PayriffEnvironment/sandbox`` logs a warning that payments go to
+    /// ``PayriffRegion/ksa`` with ``PayriffEnvironment/sandbox`` logs a warning that payments go to
     /// production, because there is no Saudi sandbox.
     ///
     /// An invalid ``PayriffConfig/applePay`` does not make the configuration invalid: a warning
@@ -117,7 +118,7 @@ public enum Payriff {
     }
 
     /// The language of the SDK's screens without one of their own: ``PayriffConfig/language``,
-    /// else the device language, which falls back to Arabic in region ``PayriffRegion/sa``
+    /// else the device language, which falls back to Arabic in region ``PayriffRegion/ksa``
     /// (CONTRACT §3.1, §19.3).
     static var defaultLanguage: PayriffLanguage {
         configuration?.language ?? services.deviceLanguage(configuration?.region ?? .az)

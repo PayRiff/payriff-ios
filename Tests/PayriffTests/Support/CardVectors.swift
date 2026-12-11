@@ -223,6 +223,14 @@ struct CardAPIVectors: Decodable, Sendable {
         let cases: [HostCase]
     }
 
+    /// `X-Payriff-Sdk` (CONTRACT §16.3, revision 17).
+    struct SDKHeader: Decodable, Sendable {
+        let name: String
+        let format: String
+        let platforms: [String: String]
+        let examples: [String: String]
+    }
+
     let order: [ResponseCase]
     let errors: [ResponseCase]
     let status: [ResponseCase]
@@ -230,6 +238,7 @@ struct CardAPIVectors: Decodable, Sendable {
     let keys: [KeyCase]
     let clientSecrets: [KeyCase]
     let hosts: Hosts
+    let sdkHeader: SDKHeader
 }
 
 enum CardVectors {

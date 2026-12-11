@@ -373,7 +373,7 @@ struct CardVectorTests {
         let combinations = PayriffRegion.allCases.flatMap { region in PayriffEnvironment.allCases.map { "\(region.rawValue) \($0.rawValue)" } }
         #expect(hosts.cases.map(\.description).sorted() == combinations.sorted())
         #expect(ClientAPIHost.allHosts == Set(hosts.cases.compactMap { URLComponents(string: $0.apiBaseUrl)?.host }))
-        #expect(PayriffRegion.allCases.map(\.rawValue) == ["az", "sa"])
+        #expect(PayriffRegion.allCases.map(\.rawValue) == ["az", "ksa"])
         #expect(ClientAPIHost.sandbox == "https://sb-api.payriff.com")
     }
 
@@ -497,6 +497,13 @@ struct CardVectorTests {
         for name in vector.requiredHeaders ?? [] {
             #expect(request.value(forHTTPHeaderField: name)?.isEmpty == false, "\(name)")
         }
+        // CONTRACT §16.3 (revision 17): every request lists X-Payriff-Sdk among its required
+        // headers, and every request, these and the others, sends `s.<Payriff.version>`.
+        let sdkHeader = try #require(CardVectors.api?.sdkHeader)
+        if vector.headers != nil {
+            #expect(vector.requiredHeaders?.contains(sdkHeader.name) == true, "requiredHeaders lists \(sdkHeader.name)")
+        }
+        #expect(request.value(forHTTPHeaderField: sdkHeader.name) == "\(try #require(sdkHeader.platforms["ios"])).\(Payriff.version)")
         if vector.body != nil {
             let body = try #require(request.httpBody)
             #expect(String(decoding: body, as: UTF8.self) == #"{"method":"CARD","encryptedMessage":"QUJD+/w="}"#)
@@ -508,6 +515,45 @@ struct CardVectorTests {
             // CONTRACT §19.1: /three-ds waits up to 60 s for the bank's answer; every other GET 15 s.
             #expect(request.timeoutInterval == (vector.name == "GET three-ds" ? 60 : 15))
             #expect(request.value(forHTTPHeaderField: "x-secret-key") == nil)
+        }
+    }
+
+    @Test("card_api.json sdkHeader: X-Payriff-Sdk is s.<Payriff.version> on every Client API request (CONTRACT §16.3, revision 17)")
+    func sdkHeader() async throws {
+        let header = try #require(CardVectors.api?.sdkHeader)
+        #expect(header.name == "X-Payriff-Sdk" && header.name == ClientAPIClient.sdkHeaderName)
+        #expect(header.format == "<platform>.<version>")
+        #expect(header.platforms == ["ios": "s", "android": "k", "flutter": "f"])
+        let ios = try #require(header.platforms["ios"])
+        #expect(ClientAPIClient.sdkHeaderValue == ios + "." + Payriff.version)
+        // The examples follow the format; the version is the package version (§12), not a constant.
+        for (platform, example) in header.examples {
+            let letter = try #require(header.platforms[platform], "\(platform)")
+            #expect(example.hasPrefix(letter + "."), "\(example)")
+            #expect(example.dropFirst(2).split(separator: ".", omittingEmptySubsequences: false).allSatisfy { !$0.isEmpty && $0.allSatisfy(\.isNumber) }, "\(example)")
+        }
+
+        // Each Client API call, with or without an app id.
+        let transport = FakeTransport(status: 200, body: #"{"code":"00000","message":"OK","payload":{"orderId":"o1","status":"CREATED","nextAction":"CHECK_STATUS"}}"#)
+        for appId in ["com.payriff.example.ios", nil] as [String?] {
+            let client = ClientAPIClient(
+                baseURL: "https://api.payriff.com",
+                credentials: ClientCredentials(publishableKey: "pr_pk_live_TEST", clientSecret: "pr_cs_TEST"),
+                appId: appId,
+                transport: transport,
+                clock: FakeClock()
+            )
+            _ = await client.order("o1")
+            _ = await client.pay("o1", card: EncryptedCard(encryptedMessage: "QUJD", wrappedKey: "S0VZ"), idempotencyKey: "k-1")
+            _ = await client.pay("o1", wallet: WalletToken(method: .applePay, text: #"{"version":"EC_v1"}"#), idempotencyKey: "k-2")
+            _ = await client.threeDS("o1")
+            _ = await client.status("o1")
+            _ = await client.registerAppAttestKey("o1", keyId: "S2V5", attestation: Data("ATTESTATION".utf8))
+        }
+        #expect(transport.requests.count == 12)
+        for request in transport.requests {
+            #expect(request.value(forHTTPHeaderField: header.name) == "s.\(Payriff.version)", "\(request.url?.path ?? "")")
+            #expect(request.allHTTPHeaderFields?.keys.filter { $0.lowercased() == "x-payriff-sdk" }.count == 1, "sent once")
         }
     }
 

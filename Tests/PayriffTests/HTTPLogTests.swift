@@ -8,7 +8,7 @@ import Testing
 struct HTTPLogTests {
     // MARK: Headers
 
-    @Test("Headers: secrets show only their length, the publishable key its prefix; sorted by name")
+    @Test("Headers: secrets show only their length, the publishable key its prefix, X-Payriff-Sdk as it is; sorted by name")
     func headers() {
         let shown = HTTPLog.redactedHeaders([
             "Authorization": "0123456789ABCDEF0123456789ABCDEF",
@@ -16,6 +16,7 @@ struct HTTPLogTests {
             "x-secret-key": "WRAPPED+/=",
             "X-Public-Key": "pr_pk_live_TestPublishableKey00000000000000000000",
             "X-Client-App-Id": "com.payriff.example.ios",
+            "X-Payriff-Sdk": "s.1.2.0",
             "Content-Type": "application/json",
         ])
         #expect(shown == .object([
@@ -23,6 +24,7 @@ struct HTTPLogTests {
             ("Content-Type", .string("application/json")),
             ("X-Client-App-Id", .string("com.payriff.example.ios")),
             ("X-Client-Secret", .string("***(15)")),
+            ("X-Payriff-Sdk", .string("s.1.2.0")),
             ("X-Public-Key", .string("pr_pk_live_***(49)")),
             ("x-secret-key", .string("***(10)")),
         ]))
@@ -384,9 +386,16 @@ extension GlobalStateTests {
             "Accept": "application/json",
             "X-Client-App-Id": "com.payriff.example.ios",
             "X-Client-Secret": "***(\(Self.clientSecret.count))",
+            "X-Payriff-Sdk": "s.\(Payriff.version)",
             "X-Public-Key": "pr_pk_live_***(\(Self.publishableKey.count))",
         ])
         #expect(order["body"] is NSNull)
+        // X-Payriff-Sdk is not secret: every request line shows it as it is (CONTRACT §16.3).
+        let requests = details.filter { $0.message.hasPrefix("HTTP request") }
+        #expect(requests.count == 6)
+        for entry in requests {
+            #expect((try Self.detailsJSON(entry)["headers"] as? [String: String])?["X-Payriff-Sdk"] == "s.\(Payriff.version)")
+        }
 
         #expect(details[5].message == """
         HTTP request
@@ -399,6 +408,7 @@ extension GlobalStateTests {
             "X-Client-App-Id": "com.payriff.example.ios",
             "X-Client-Secret": "***(21)",
             "X-Idempotency-Key": "0f8fad5b-d9cb-469f-a165-70867728950e",
+            "X-Payriff-Sdk": "s.\(Payriff.version)",
             "X-Public-Key": "pr_pk_live_***(24)",
             "x-secret-key": "***(16)"
           },
